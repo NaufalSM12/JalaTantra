@@ -8,6 +8,7 @@ import urllib.request
 
 import db
 import metrics
+import retrieval
 
 DEFAULT_PATH = '/etc/jalatantra/ai.json'
 MAX_CONTEXT = 6000
@@ -189,22 +190,36 @@ def _cached(kind, identifier, stamp, producer):
     return result
 
 
+def _local(result, provider_error=None):
+    result['created_at'] = int(time.time())
+    if provider_error:
+        result['provider_error'] = str(provider_error)
+    return result
+
+
 def summarise_incident(incident_id):
-    if settings() is None: raise AIUnavailable('Fitur AI belum dikonfigurasi.')
     context = incident_context(incident_id)
     if not context: raise AIUnavailable('Insiden tidak ditemukan.')
-    return _cached('summary', incident_id, context['incident'].get('updated_at', ''), lambda config: {'summary':_request(config, {'model':config['model'],'temperature':0.2,'max_tokens':config['max_tokens'],'messages':[{'role':'system','content':EXPLAIN_PROMPT},{'role':'user','content':'Analisis insiden berikut:\n\n' + build_prompt(context)}]}), 'model':config['model'], 'source':'ai-assist','read_only':True})
+    local = retrieval.incident_brief(context)
+    if settings() is None:
+        return _local(local)
+    try:
+        return _cached('summary', incident_id, context['incident'].get('updated_at', ''), lambda config: {'summary':_request(config, {'model':config['model'],'temperature':0.2,'max_tokens':config['max_tokens'],'messages':[{'role':'system','content':EXPLAIN_PROMPT},{'role':'user','content':'Analisis insiden berikut:\n\n' + build_prompt(context)}]}), 'model':config['model'], 'source':'ai-assist','read_only':True, 'retrieval': local['matches']})
+    except AIUnavailable as error:
+        return _local(local, error)
 
 
 def followup_incident(incident_id):
-    if settings() is None: raise AIUnavailable('Fitur AI belum dikonfigurasi.')
     context = incident_context(incident_id)
     if not context: raise AIUnavailable('Insiden tidak ditemukan.')
-    incident = context['incident']; suffix = (incident.get('fingerprint') or incident['title']).split(':', 1)[-1]
-    resolved = db.rows("SELECT i.title,i.details,i.resolution_note,i.resolved_at,d.name AS device_name FROM incidents i JOIN devices d ON d.id=i.device_id WHERE i.status='resolved' AND i.environment=%s ORDER BY i.resolved_at DESC LIMIT 100", (incident['environment'],))
-    precedents = [row for row in resolved if suffix.casefold() in ((row['title'] or '') + ' ' + (row['details'] or '')).casefold()][:5]
-    text = build_prompt(context) + '\n\nKasus selesai yang mungkin serupa:\n' + ('\n'.join(f"- {row['device_name']}: {row['title']} · catatan: {_trim(row['resolution_note'] or 'tidak ada',400)}" for row in precedents) or '- belum ada preseden')
-    return _cached('followup', incident_id, incident['updated_at'], lambda config: {'suggestions':_request(config, {'model':config['model'],'temperature':0.2,'max_tokens':config['max_tokens'],'messages':[{'role':'system','content':FOLLOWUP_PROMPT},{'role':'user','content':text[:MAX_CONTEXT]}]}), 'model':config['model'],'precedent_count':len(precedents),'read_only':True})
+    local = retrieval.followup(context)
+    if settings() is None:
+        return _local(local)
+    text = build_prompt(context) + '\n\nKasus selesai yang mungkin serupa:\n' + ('\n'.join(f"- {row['device_name']}: {row['title']} · catatan: {_trim(row['resolution_note'] or 'tidak ada',400)}" for row in local['matches']) or '- belum ada preseden')
+    try:
+        return _cached('followup', incident_id, context['incident']['updated_at'], lambda config: {'suggestions':_request(config, {'model':config['model'],'temperature':0.2,'max_tokens':config['max_tokens'],'messages':[{'role':'system','content':FOLLOWUP_PROMPT},{'role':'user','content':text[:MAX_CONTEXT]}]}), 'model':config['model'],'precedent_count':local['precedent_count'],'read_only':True, 'source':'ai-assist', 'retrieval': local['matches']})
+    except AIUnavailable as error:
+        return _local(local, error)
 
 
 def environment_context(environment):
@@ -220,17 +235,35 @@ def environment_context(environment):
 
 def ask(environment, question):
     context = environment_context(environment)
-    return _cached('ask', environment + ':' + question, int(time.time() // 300), lambda config: {'answer':_request(config, {'model':config['model'],'temperature':0.2,'max_tokens':config['max_tokens'],'messages':[{'role':'system','content':ASK_PROMPT},{'role':'user','content':'Data operasional:\n' + context + '\n\nPertanyaan: ' + question}]}), 'model':config['model'],'read_only':True})
+    local = retrieval.environment_brief(environment)
+    if settings() is None:
+        return _local(local)
+    try:
+        return _cached('ask', environment + ':' + question, int(time.time() // 300), lambda config: {'answer':_request(config, {'model':config['model'],'temperature':0.2,'max_tokens':config['max_tokens'],'messages':[{'role':'system','content':ASK_PROMPT},{'role':'user','content':'Data operasional:\n' + context + '\n\nPertanyaan: ' + question}]}), 'model':config['model'],'read_only':True, 'source':'ai-assist'})
+    except AIUnavailable as error:
+        return _local(local, error)
 
 
 def triage(environment):
     context = environment_context(environment)
-    return _cached('triage', environment, int(time.time() // 60), lambda config: {'triage':_request(config, {'model':config['model'],'temperature':0.1,'max_tokens':config['max_tokens'],'messages':[{'role':'system','content':TRIAGE_PROMPT},{'role':'user','content':'Prioritaskan kondisi berikut:\n' + context}]}), 'model':config['model'],'read_only':True})
+    local = retrieval.environment_brief(environment, 'triage')
+    if settings() is None:
+        return _local(local)
+    try:
+        return _cached('triage', environment, int(time.time() // 60), lambda config: {'triage':_request(config, {'model':config['model'],'temperature':0.1,'max_tokens':config['max_tokens'],'messages':[{'role':'system','content':TRIAGE_PROMPT},{'role':'user','content':'Prioritaskan kondisi berikut:\n' + context}]}), 'model':config['model'],'read_only':True, 'source':'ai-assist'})
+    except AIUnavailable as error:
+        return _local(local, error)
 
 
 def handover(environment):
     context = environment_context(environment)
-    return _cached('handover', environment, int(time.time() // 60), lambda config: {'handover':_request(config, {'model':config['model'],'temperature':0.1,'max_tokens':config['max_tokens'],'messages':[{'role':'system','content':HANDOVER_PROMPT},{'role':'user','content':'Buat handover dari kondisi berikut:\n' + context}]}), 'model':config['model'],'read_only':True})
+    local = retrieval.environment_brief(environment, 'handover')
+    if settings() is None:
+        return _local(local)
+    try:
+        return _cached('handover', environment, int(time.time() // 60), lambda config: {'handover':_request(config, {'model':config['model'],'temperature':0.1,'max_tokens':config['max_tokens'],'messages':[{'role':'system','content':HANDOVER_PROMPT},{'role':'user','content':'Buat handover dari kondisi berikut:\n' + context}]}), 'model':config['model'],'read_only':True, 'source':'ai-assist'})
+    except AIUnavailable as error:
+        return _local(local, error)
 
 
 def list_models(data):

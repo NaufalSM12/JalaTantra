@@ -11,7 +11,9 @@
   'ansible_config': '/etc/jalatantra/ansible.cfg',
   'runner_temp': '/run/jalatantra-worker',
   'ai_config': '/etc/jalatantra/ai.json',
+  'smtp_config': '/etc/jalatantra/smtp.json',
   'check_retention_days': 30,
   'job_retention_days': 180,
-  'audit_retention_days': 400
+  'audit_retention_days': 400,
+  'notification_retention_days': 90
 } | combine({'db_password': jalatantra_worker_secret.content | b64decode | trim} if item.dest == 'worker' else {}) | to_nice_json }}

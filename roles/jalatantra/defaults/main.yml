@@ -19,3 +19,14 @@ jalatantra_ai_enabled: false
 jalatantra_ai_base_url: ""
 jalatantra_ai_model: ""
 jalatantra_ai_api_key: ""
+jalatantra_smtp_enabled: false
+jalatantra_smtp_host: smtp.gmail.com
+jalatantra_smtp_port: 587
+jalatantra_smtp_starttls: true
+jalatantra_smtp_sender: smnaufal0@gmail.com
+jalatantra_smtp_recipients:
+  - smnaufal0@gmail.com
+  - naufalsidqimudzaffar@gmail.com
+jalatantra_smtp_username: smnaufal0@gmail.com
+jalatantra_smtp_password: ""
+jalatantra_smtp_retry_minutes: [1, 5, 15, 60]

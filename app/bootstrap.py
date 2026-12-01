@@ -65,19 +65,28 @@ def main():
                 ('devices', 'auto_approve',
                  'ALTER TABLE devices ADD COLUMN auto_approve TINYINT(1) NOT NULL DEFAULT 0 AFTER status'),
                 ('users', 'disabled', 'ALTER TABLE users ADD COLUMN disabled TINYINT(1) NOT NULL DEFAULT 0'),
+                ('jobs', 'automatic_retry_count', 'ALTER TABLE jobs ADD COLUMN automatic_retry_count TINYINT NOT NULL DEFAULT 0'),
+                ('jobs', 'interruption_reason', 'ALTER TABLE jobs ADD COLUMN interruption_reason VARCHAR(240) NULL'),
+                ('jobs', 'retry_of_job_id', 'ALTER TABLE jobs ADD COLUMN retry_of_job_id BIGINT NULL'),
+                ('notification_outbox', 'locked_at', 'ALTER TABLE notification_outbox ADD COLUMN locked_at DATETIME(6) NULL'),
             ]
             for table, column, statement in migrations:
                 cursor.execute("SELECT COUNT(*) AS total FROM information_schema.columns "
                                "WHERE table_schema=DATABASE() AND table_name=%s AND column_name=%s", (table, column))
                 if cursor.fetchone()['total'] == 0:
                     cursor.execute(statement)
-            # Time-ordered retention deletes need a created_at index on every growing table.
-            for table in ('checks', 'jobs', 'audit_events'):
-                index = table + '_created'
+            # Time-ordered retention deletes and outbox recovery need these indexes.
+            index_migrations = [
+                ('checks', 'checks_created', 'CREATE INDEX checks_created ON checks(created_at)'),
+                ('jobs', 'jobs_created', 'CREATE INDEX jobs_created ON jobs(created_at)'),
+                ('audit_events', 'audit_events_created', 'CREATE INDEX audit_events_created ON audit_events(created_at)'),
+                ('notification_outbox', 'notification_lock', 'CREATE INDEX notification_lock ON notification_outbox(status,locked_at)'),
+            ]
+            for table, index, statement in index_migrations:
                 cursor.execute("SELECT COUNT(*) AS total FROM information_schema.statistics "
                                "WHERE table_schema=DATABASE() AND table_name=%s AND index_name=%s", (table, index))
                 if cursor.fetchone()['total'] == 0:
-                    cursor.execute(f'CREATE INDEX {index} ON {table}(created_at)')
+                    cursor.execute(statement)
             cursor.execute("SELECT COUNT(*) AS total FROM information_schema.tables "
                            "WHERE table_schema=DATABASE() AND table_name='ai_settings'")
             if cursor.fetchone()['total'] == 0:

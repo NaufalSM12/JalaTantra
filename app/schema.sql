@@ -67,9 +67,13 @@ CREATE TABLE IF NOT EXISTS jobs (
  created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
  started_at DATETIME(6) NULL,
  finished_at DATETIME(6) NULL,
+ automatic_retry_count TINYINT NOT NULL DEFAULT 0,
+ interruption_reason VARCHAR(240) NULL,
+ retry_of_job_id BIGINT NULL,
  FOREIGN KEY (device_id) REFERENCES devices(id),
  FOREIGN KEY (requested_by) REFERENCES users(id),
  FOREIGN KEY (approved_by) REFERENCES users(id),
+ FOREIGN KEY (retry_of_job_id) REFERENCES jobs(id),
  INDEX jobs_status_time (status,created_at)
 );
 CREATE TABLE IF NOT EXISTS incidents (
@@ -133,4 +137,57 @@ CREATE TABLE IF NOT EXISTS service_state (
 CREATE TABLE IF NOT EXISTS ai_usage (
  day DATE PRIMARY KEY,
  requests INT NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS discovery_imports (
+ id BIGINT PRIMARY KEY AUTO_INCREMENT,
+ environment ENUM('demo','real') NOT NULL,
+ label VARCHAR(120) NOT NULL,
+ created_by BIGINT NOT NULL,
+ row_count INT NOT NULL DEFAULT 0,
+ created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+ FOREIGN KEY (created_by) REFERENCES users(id),
+ INDEX discovery_import_environment (environment,created_at)
+);
+CREATE TABLE IF NOT EXISTS discovery_candidates (
+ id BIGINT PRIMARY KEY AUTO_INCREMENT,
+ import_id BIGINT NOT NULL,
+ environment ENUM('demo','real') NOT NULL,
+ address VARCHAR(45) NOT NULL,
+ name VARCHAR(80) NOT NULL DEFAULT '',
+ site VARCHAR(100) NOT NULL DEFAULT '',
+ kind ENUM('server','router','switch','storage') NOT NULL DEFAULT 'server',
+ notes TEXT NOT NULL,
+ state ENUM('imported','converted','rejected') NOT NULL DEFAULT 'imported',
+ decision_note VARCHAR(500) NULL,
+ decided_by BIGINT NULL,
+ decided_at DATETIME(6) NULL,
+ device_id BIGINT NULL,
+ created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+ FOREIGN KEY (import_id) REFERENCES discovery_imports(id) ON DELETE CASCADE,
+ FOREIGN KEY (decided_by) REFERENCES users(id),
+ FOREIGN KEY (device_id) REFERENCES devices(id),
+ UNIQUE KEY discovery_candidate_address (import_id,address),
+ INDEX discovery_candidate_state (environment,state,created_at)
+);
+CREATE TABLE IF NOT EXISTS notification_state (
+ name VARCHAR(40) PRIMARY KEY,
+ last_audit_id BIGINT NOT NULL DEFAULT 0,
+ updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)
+);
+CREATE TABLE IF NOT EXISTS notification_outbox (
+ id BIGINT PRIMARY KEY AUTO_INCREMENT,
+ event_key VARCHAR(160) NOT NULL UNIQUE,
+ environment VARCHAR(12) NOT NULL,
+ event_type VARCHAR(80) NOT NULL,
+ subject VARCHAR(255) NOT NULL,
+ body TEXT NOT NULL,
+ status ENUM('pending','sending','sent','failed') NOT NULL DEFAULT 'pending',
+ attempts INT NOT NULL DEFAULT 0,
+ next_attempt_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+ last_error VARCHAR(500) NULL,
+ created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+ sent_at DATETIME(6) NULL,
+ locked_at DATETIME(6) NULL,
+ INDEX notification_due (status,next_attempt_at),
+ INDEX notification_lock (status,locked_at)
 );

@@ -13,12 +13,17 @@ class AITests(unittest.TestCase):
     def setUp(self):
         self.config = {'ai_config': '/nonexistent/ai.json', 'allowed_networks': ['127.0.0.0/8']}
 
-    def test_unconfigured_by_default(self):
-        with patch.object(ai.db, 'settings', return_value=self.config):
+    def test_unconfigured_by_default_uses_local_facts(self):
+        context = {'incident': {'id': 1, 'environment': 'demo'}}
+        local = {'summary': 'Fakta lokal.', 'matches': [], 'source': 'local-retrieval', 'read_only': True}
+        with patch.object(ai.db, 'settings', return_value=self.config), \
+             patch.object(ai, 'incident_context', return_value=context), \
+             patch.object(ai.retrieval, 'incident_brief', return_value=local):
             self.assertIsNone(ai.settings())
             self.assertEqual(ai.status(), {'available': False})
-            with self.assertRaises(ai.AIUnavailable):
-                ai.summarise_incident(1)
+            result = ai.summarise_incident(1)
+        self.assertEqual(result['source'], 'local-retrieval')
+        self.assertTrue(result['read_only'])
 
     def test_disabled_or_incomplete_config_is_ignored(self):
         for data in ({'enabled': False, 'api_key': 'k', 'model': 'm', 'base_url': 'https://x'},
@@ -131,6 +136,7 @@ class AITests(unittest.TestCase):
                    'checks': [], 'audit': [], 'jobs': []}
         with patch.object(ai, 'settings', return_value=config), \
              patch.object(ai, 'incident_context', return_value=context), \
+             patch.object(ai.retrieval, 'incident_brief', return_value={'summary': 'Fakta lokal.', 'matches': [], 'source': 'local-retrieval', 'read_only': True}), \
              patch.object(ai, '_request', return_value='Ringkasan kondisi.'):
             result = ai.summarise_incident(1)
         self.assertTrue(result['read_only'])

@@ -109,7 +109,7 @@ def login():
     error = None
     with db.connection() as client, client.cursor() as cursor:
         # Lock the account as well as the limiter, including case-insensitive aliases.
-        cursor.execute('SELECT id,username,role,password_hash FROM users WHERE username=%s FOR UPDATE', (username,))
+        cursor.execute('SELECT id,username,role,password_hash,disabled FROM users WHERE username=%s FOR UPDATE', (username,))
         user = cursor.fetchone()
         canonical_name = user['username'] if user else username.casefold()
         identity = token_hash((request.remote_addr or '') + '\x00' + canonical_name)

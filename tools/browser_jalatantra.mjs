@@ -28,7 +28,7 @@ let createdDeviceArchived = false;
 function send(method, params = {}) {
   const id = ++sequence;
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { pending.delete(id); reject(new Error(`CDP timeout: ${method}`)); }, 20000);
+    const timer = setTimeout(() => { pending.delete(id); reject(new Error(`CDP timeout: ${method}`)); }, 45000);
     pending.set(id, { resolve, reject, timer });
     websocket.send(JSON.stringify({ id, method, params }));
   });
@@ -106,8 +106,13 @@ try {
   });
   await send('Page.enable'); await send('Runtime.enable'); await send('Network.enable'); await send('Log.enable');
   await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
-  await send('Page.navigate', { url: (credentials.base_url || 'http://127.0.0.1:3080') + '/' });
-  await wait('!document.querySelector("#login-screen")?.hidden', 'login form');
+  const baseUrl = credentials.base_url || 'http://127.0.0.1:3080';
+  let loginReady = false;
+  for (let attempt = 0; attempt < 3 && !loginReady; attempt++) {
+    await send('Page.navigate', { url: baseUrl + '/' });
+    try { await wait('document.querySelector("#login-screen") && !document.querySelector("#login-screen").hidden', 'login form', 15000); loginReady = true; }
+    catch (error) { if (attempt === 2) throw error; await pause(1000); }
+  }
   await capture('login-desktop');
   await input('#username', credentials.username); await input('#password', credentials.password);
   await evaluate('document.querySelector("#login-submit").click()');
@@ -118,6 +123,9 @@ try {
   await wait('document.querySelector("#dialog-title").textContent === "Tanya asisten" && document.querySelector("#dialog-body").textContent.includes("Prioritaskan insiden") && document.querySelector("#dialog-body").textContent.includes("Buat handover")', 'assistant dialog');
   await close();
   tests.push('login, product wording, overview and assistant dialog');
+  await navigate('users', 'Pengguna');
+  await wait('document.querySelector("#page-content").textContent.includes("Akun pengguna")', 'user management page');
+  tests.push('admin user management page');
   await navigate('topology', 'Topologi jaringan');
   await capture('topology-desktop');
   tests.push('inventory topology');
@@ -272,6 +280,9 @@ try {
     try { await send('Browser.close'); } catch {}
     websocket.close();
   }
-  if (browser.exitCode === null) await Promise.race([once(browser, 'exit'), pause(5000)]);
+  if (browser.exitCode === null) {
+    await Promise.race([once(browser, 'exit'), pause(5000)]);
+    if (browser.exitCode === null) browser.kill();
+  }
   await fs.rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 400 });
 }

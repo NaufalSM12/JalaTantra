@@ -52,7 +52,8 @@
     devices: ['INVENTARIS', 'Perangkat', 'Kenali aset Anda. Periksa layanan dan kelola koneksi.'],
     topology: ['PETA INFRASTRUKTUR', 'Topologi jaringan', 'Hubungan antarperangkat berdasarkan koneksi dalam inventaris.'],
     incidents: ['RESPONS OPERASIONAL', 'Insiden', 'Prioritaskan gangguan, koordinasikan penanganan, catat penyelesaiannya.'],
-    automation: ['CONTROLLED AUTOMATION', 'Otomasi', 'Rencana yang jelas. Persetujuan eksplisit. Eksekusi yang tercatat.'],    activity: ['JEJAK OPERASI', 'Aktivitas', 'Riwayat tindakan dan perubahan dalam satu alur yang dapat ditelusuri.']
+    automation: ['CONTROLLED AUTOMATION', 'Otomasi', 'Rencana yang jelas. Persetujuan eksplisit. Eksekusi yang tercatat.'],    activity: ['JEJAK OPERASI', 'Aktivitas', 'Riwayat tindakan dan perubahan dalam satu alur yang dapat ditelusuri.'],
+    users: ['ADMINISTRASI AKSES', 'Pengguna', 'Kelola akun, peran, sesi, dan status akses secara terkendali.']
   };
   const terminal = new Set(['succeeded', 'failed', 'cancelled']);
   const preference = (key, fallback) => { try { return localStorage.getItem(`jalatantra.${key}`) || fallback; } catch { return fallback; } };
@@ -213,11 +214,13 @@
     text('#profile-summary', `Masuk sebagai ${state.user.username}`);
     $('#ai-settings').hidden = !canApprove();
     $('#assistant-toggle').hidden = !canWrite();
+    $('#nav-users').hidden = !canApprove();
     try { state.catalog = await api('/api/catalog'); } catch (error) { if (state.user) toast(error.message, 'error'); }
     if (state.user) navigate(state.page, false);
   }
   function navigate(page, focus = true) {
     if (!state.user || !pageMeta[page]) return;
+    if (page === 'users' && !canApprove()) page = 'overview';
     state.page = page;
     state.data = {};
     state.topologySelected = null;
@@ -247,9 +250,10 @@
   function renderActions() {
     const actions = [button('Segarkan', 'refresh', () => loadPage(), 'secondary', { id: 'refresh-button' })];
     if (canWrite()) {
-      if (state.page === 'devices') actions.push(button('Tambah perangkat', 'plus', () => editDevice(), 'primary'));
+      if (state.page === 'devices') { actions.push(button('Impor daftar IP', 'plus', () => importCandidates(), 'secondary')); actions.push(button('Tambah perangkat', 'plus', () => editDevice(), 'primary')); }
       if (state.page === 'incidents') actions.push(button('Buat insiden', 'plus', () => createIncident(), 'primary'));
       if (state.page === 'automation') actions.push(button('Rencanakan otomasi', 'plus', () => planAutomation(), 'primary'));
+      if (state.page === 'users' && canApprove()) actions.push(button('Tambah pengguna', 'plus', () => editUser(), 'primary'));
     }
     $('#page-actions').replaceChildren(...actions);
   }
@@ -284,13 +288,21 @@
       if (page === 'overview') {
         const [overview, metrics] = await Promise.all([api(`/api/overview?${q}`), api(`/api/metrics?${q}`).catch(error => ({ available: false, error: error.message, source: environment }))]);
         data = { overview, metrics };
-      } else if (page === 'devices' || page === 'topology') {
-        data = { devices: items(await api(`/api/devices?${query({ environment, search: page === 'devices' ? state.filters.search : '' })}`)) };
+      } else if (page === 'devices') {
+        const [devices, candidates] = await Promise.all([
+          api(`/api/devices?${query({ environment, search: state.filters.search })}`).then(items),
+          canWrite() ? api(`/api/discovery/candidates?${query({ environment })}`).then(items) : Promise.resolve([]),
+        ]);
+        data = { devices, candidates };
+      } else if (page === 'topology') {
+        data = { devices: items(await api(`/api/devices?${query({ environment })}`)) };
       } else if (page === 'incidents') {
         data = { incidents: items(await api(`/api/incidents?${query({ environment, status: state.filters.incidentStatus })}`)) };
       } else if (page === 'automation') {
         data = { jobs: items(await api(`/api/jobs?${q}`)) };
         if (!state.catalog) state.catalog = await api('/api/catalog');
+      } else if (page === 'users') {
+        data = { users: items(await api('/api/users')) };
       } else { data = { activity: items(await api(`/api/audit?${q}`)) }; }
       if (request !== state.request || !state.user) return;
       state.data = data;
@@ -317,6 +329,7 @@
     else if (state.page === 'topology' && state.data.devices) content.replaceChildren(renderTopology());
     else if (state.page === 'incidents' && state.data.incidents) content.replaceChildren(renderIncidents());
     else if (state.page === 'automation' && state.data.jobs) content.replaceChildren(renderAutomation());
+    else if (state.page === 'users' && state.data.users) content.replaceChildren(renderUsers());
     else if (state.page === 'activity' && state.data.activity) content.replaceChildren(renderActivity());
     if (focusKey) $$('[data-focus-key]', content).find(node => node.dataset.focusKey === focusKey)?.focus({ preventScroll: true });
   }
@@ -410,7 +423,15 @@
   function renderDevices() {
     const devices = state.data.devices.filter(device => (!state.filters.deviceStatus || device.status === state.filters.deviceStatus) && (!state.filters.kind || device.kind === state.filters.kind));
     text('#filter-count', `${devices.length} perangkat`);
-    return el('div', { class: 'page-stack' }, el('div', { class: 'inventory-summary' }, el('span', {}, icon('server'), `${state.data.devices.length} perangkat dalam hasil inventaris`), el('span', {}, icon('shield'), canWrite() ? 'Pemeriksaan sesuai cakupan alamat yang diizinkan' : 'Akses baca saja')), el('section', { class: 'card' }, devices.length ? deviceTable(devices) : empty('Tidak ada perangkat yang cocok', 'Ubah filter pencarian atau tambahkan perangkat ke lingkungan ini.', canWrite() ? button('Tambah perangkat', 'plus', () => editDevice(), 'primary') : null)));
+    const candidates = state.data.candidates || [];
+    const candidateContent = candidates.length ? table(['Alamat', 'Nama / lokasi', 'Jenis', ''], candidates.map(candidate => el('tr', {},
+      el('td', { class: 'mono' }, candidate.address),
+      el('td', {}, candidate.name || 'Tanpa nama', el('small', { class: 'cell-sub' }, candidate.site || candidate.import_label || 'Impor tanpa label')),
+      el('td', {}, labels[candidate.kind] || candidate.kind),
+      el('td', {}, candidate.existing_device_id ? el('div', { class: 'detail-actions' }, el('small', { class: 'field-hint' }, `Sudah tercatat sebagai perangkat #${candidate.existing_device_id}`), button('Tolak', 'close', () => rejectCandidate(candidate), 'text')) : el('div', { class: 'detail-actions' }, button('Jadikan perangkat', 'arrow', () => convertCandidate(candidate), 'text'), button('Tolak', 'close', () => rejectCandidate(candidate), 'text')))
+    ))) : empty('Tidak ada kandidat impor', 'Impor daftar IP untuk meninjau kandidat tanpa menghubungi alamat tersebut.', button('Impor daftar IP', 'plus', importCandidates, 'secondary'));
+    const candidatePanel = canWrite() ? panel('Kandidat impor IP', 'Belum dihubungi, belum dipantau, dan belum dapat diotomasi', candidateContent) : null;
+    return el('div', { class: 'page-stack' }, el('div', { class: 'inventory-summary' }, el('span', {}, icon('server'), `${state.data.devices.length} perangkat dalam hasil inventaris`), el('span', {}, icon('shield'), canWrite() ? 'Pemeriksaan sesuai cakupan alamat yang diizinkan' : 'Akses baca saja')), el('section', { class: 'card' }, devices.length ? deviceTable(devices) : empty('Tidak ada perangkat yang cocok', 'Ubah filter pencarian atau tambahkan perangkat ke lingkungan ini.', canWrite() ? button('Tambah perangkat', 'plus', () => editDevice(), 'primary') : null)), candidatePanel);
   }
   function incidentList(incidents, compact = false) {
     if (!incidents.length) return empty('Tidak ada insiden', compact ? 'Tidak ada insiden terbuka pada respons terbaru.' : 'Insiden akan muncul di sini sesuai filter yang dipilih.');
@@ -445,6 +466,57 @@
     const activity = state.data.activity.filter(entry => `${actorName(entry.actor)} ${entry.action} ${detailText(entry.detail)}`.toLocaleLowerCase('id').includes(needle));
     text('#filter-count', `${activity.length} aktivitas`);
     return panel('Audit trail', 'Riwayat dari layanan · urutan sesuai respons terbaru', activityList(activity));
+  }
+  function renderUsers() {
+    if (!canApprove()) return empty('Akses terbatas', 'Pengelolaan pengguna hanya tersedia untuk administrator.');
+    const users = state.data.users || [];
+    if (!users.length) return empty('Belum ada pengguna', 'Buat akun untuk memberi akses sesuai peran.', button('Tambah pengguna', 'plus', () => editUser(), 'primary'));
+    return panel('Akun pengguna', 'Perubahan peran, status, dan kata sandi selalu tercatat', table(['Pengguna', 'Peran', 'Status', 'Dibuat', ''], users.map(user => el('tr', {},
+      el('td', {}, el('strong', {}, user.username), user.id === state.user.id ? el('small', { class: 'cell-sub' }, 'Akun Anda') : null),
+      el('td', {}, badge(user.role)),
+      el('td', {}, user.disabled ? badge('down', 'Nonaktif') : badge('up', 'Aktif')),
+      el('td', {}, date(user.created_at, true)),
+      el('td', {}, user.id === state.user.id ? el('small', { class: 'field-hint' }, 'Kelola dari profil') : el('div', { class: 'detail-actions' }, button('Ubah', 'edit', () => editUser(user), 'text'), button('Reset sandi', 'key', () => resetUserPassword(user), 'text'), button('Cabut sesi', 'logout', () => revokeUserSessions(user), 'text')))
+    ))));
+  }
+  function editUser(user = null) {
+    if (!canApprove()) return;
+    const version = openModal(user ? 'Ubah pengguna' : 'Tambah pengguna', 'ADMINISTRASI AKSES');
+    const username = el('input', { value: user?.username || '', required: true, maxlength: 80, autocomplete: 'off', disabled: Boolean(user), placeholder: 'nama.pengguna' });
+    const role = selectControl(['admin', 'operator', 'viewer'].map(key => [key, labels[key]]), user?.role || 'viewer');
+    const enabled = el('input', { type: 'checkbox', checked: user ? !user.disabled : true });
+    const password = user ? null : el('input', { type: 'password', required: true, minlength: 12, autocomplete: 'new-password' });
+    const repeat = user ? null : el('input', { type: 'password', required: true, minlength: 12, autocomplete: 'new-password' });
+    const error = el('div', { role: 'alert', hidden: true });
+    const submit = button(user ? 'Simpan perubahan' : 'Buat pengguna', 'check', null, 'primary', { type: 'submit' });
+    const form = el('form', {}, el('div', { class: 'scope-explanation' }, icon('shield'), el('div', {}, el('strong', {}, 'Akses sesuai peran'), el('p', {}, 'Perubahan peran, nonaktifkan akun, dan reset kata sandi mencabut sesi akun target.'))), field('Nama pengguna', username), field('Peran', role), user ? el('label', { class: 'checkbox-label' }, enabled, 'Akun aktif') : [field('Kata sandi awal', password, 'Minimal 12 karakter.'), field('Ulangi kata sandi', repeat)], error, el('div', { class: 'form-footer' }, button('Batal', null, closeModal), submit));
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (submit.disabled) return;
+      if (!user && password.value !== repeat.value) { error.replaceChildren(errorBox(new Error('Kata sandi belum sama.'))); error.hidden = false; return; }
+      submit.disabled = true; error.hidden = true;
+      try {
+        if (user) await api(`/api/users/${apiId(user.id)}`, { method: 'PATCH', body: { role: role.value, enabled: enabled.checked } });
+        else await api('/api/users', { method: 'POST', body: { username: username.value.trim(), role: role.value, password: password.value } });
+        toast(user ? 'Pengguna diperbarui.' : 'Pengguna dibuat.'); closeModal(); loadPage();
+      } catch (err) { error.replaceChildren(errorBox(err)); error.hidden = false; }
+      finally { submit.disabled = false; }
+    });
+    $('#dialog-body').replaceChildren(form); username.focus();
+  }
+  function resetUserPassword(user) {
+    if (!canApprove()) return;
+    const version = openModal('Reset kata sandi', 'ADMINISTRASI AKSES');
+    const password = el('input', { type: 'password', required: true, minlength: 12, autocomplete: 'new-password' });
+    const repeat = el('input', { type: 'password', required: true, minlength: 12, autocomplete: 'new-password' });
+    const error = el('div', { role: 'alert', hidden: true });
+    const form = el('form', {}, el('p', { class: 'muted' }, `Kata sandi baru untuk ${user.username}. Semua sesi akun ini akan dicabut.`), field('Kata sandi baru', password, 'Minimal 12 karakter.'), field('Ulangi kata sandi baru', repeat), error, el('div', { class: 'form-footer' }, button('Batal', null, closeModal), button('Reset kata sandi', 'key', null, 'primary', { type: 'submit' })));
+    form.addEventListener('submit', async event => { event.preventDefault(); if (password.value !== repeat.value) { error.replaceChildren(errorBox(new Error('Kata sandi belum sama.'))); error.hidden = false; return; } try { await api(`/api/users/${apiId(user.id)}/reset-password`, { method: 'POST', body: { password: password.value } }); toast('Kata sandi direset dan sesi dicabut.'); closeModal(); loadPage(); } catch (err) { error.replaceChildren(errorBox(err)); error.hidden = false; } });
+    $('#dialog-body').replaceChildren(form); password.focus();
+  }
+  function revokeUserSessions(user) {
+    if (!canApprove()) return;
+    confirmAction({ title: 'Cabut seluruh sesi?', description: `Semua sesi aktif ${user.username} akan berakhir dan mereka harus masuk kembali.`, label: 'Cabut sesi', danger: true, submit: async () => { const result = await api(`/api/users/${apiId(user.id)}/revoke-sessions`, { method: 'POST', body: {} }); toast(`${result.revoked || 0} sesi dicabut.`); loadPage(); } });
   }
   function routeFor(device, devices) {
     const chain = [], seen = new Set();
@@ -687,6 +759,49 @@
       nameInput.focus();
     } catch (error) { modalError(error, version, () => editDevice(device)); }
   }
+  function importCandidates() {
+    if (!canWrite()) return;
+    const version = openModal('Impor daftar IP', 'KANDIDAT INVENTARIS');
+    const label = el('input', { value: `Impor ${new Intl.DateTimeFormat('id-ID', { day: '2-digit', month: 'short' }).format(new Date())}`, required: true, maxlength: 120 });
+    const content = el('textarea', { rows: 12, required: true, maxlength: 50000, placeholder: 'address,name,site,kind,notes\n10.20.30.40,node40,DC 01,server,Server aplikasi\n10.20.30.41,node41,DC 01,server,\n\nAtau satu alamat IP per baris.' });
+    const error = el('div', { role: 'alert', hidden: true });
+    const form = el('form', {}, scopeNotice(state.environment, 'Impor kandidat'), el('div', { class: 'scope-explanation' }, icon('shield'), el('div', {}, el('strong', {}, 'Impor tidak menghubungi alamat'), el('p', {}, 'Kandidat tidak diprobe, tidak masuk Prometheus, dan tidak dapat diotomasi sampai dikonversi menjadi perangkat secara eksplisit.'))), field('Label impor', label), field('Daftar IP atau CSV', content, 'CSV opsional memakai kolom address,name,site,kind,notes. Maksimal 500 alamat IP literal.'), error, el('div', { class: 'form-footer' }, button('Batal', null, closeModal), button('Impor kandidat', 'check', null, 'primary', { type: 'submit' })));
+    form.addEventListener('submit', async event => {
+      event.preventDefault(); error.hidden = true;
+      try { const result = await api('/api/discovery/imports', { method: 'POST', body: { environment: state.environment, label: label.value.trim(), content: content.value } }); toast(`${result.count} kandidat diimpor tanpa koneksi jaringan.`); closeModal(); loadPage(); }
+      catch (err) { error.replaceChildren(errorBox(err)); error.hidden = false; }
+    });
+    $('#dialog-body').replaceChildren(form); content.focus();
+  }
+  async function convertCandidate(candidate) {
+    if (!canWrite()) return;
+    const version = openModal('Jadikan perangkat', 'KANDIDAT INVENTARIS');
+    $('#dialog-body').append(loading());
+    try {
+      const catalog = state.catalog || await api('/api/catalog'); state.catalog = catalog;
+      if (!modalCurrent(version)) return;
+      const name = el('input', { value: candidate.name || '', required: true, maxlength: 80, placeholder: 'Nama perangkat' });
+      const kind = selectControl(['server', 'router', 'switch', 'storage'].map(key => [key, labels[key]]), candidate.kind || 'server');
+      const site = el('input', { value: candidate.site || '', maxlength: 100 });
+      const exporter = el('input', { type: 'number', min: 1, max: 65535, value: 9100, required: true });
+      const notes = el('textarea', { rows: 3, maxlength: 4000 }, candidate.notes || '');
+      const services = el('fieldset', { class: 'service-fieldset' }, el('legend', {}, 'Layanan yang dipantau'), el('div', { class: 'service-options' }, (catalog.services || []).map(service => el('label', { class: 'service-option' }, el('input', { type: 'checkbox', name: 'service', value: service.id }), el('span', {}, el('strong', {}, service.label), el('small', {}, `${service.protocol || 'TCP'} · ${service.port ?? '—'}`))))));
+      const error = el('div', { role: 'alert', hidden: true });
+      const form = el('form', {}, scopeNotice(candidate.environment, 'Konversi kandidat'), el('div', { class: 'scope-explanation' }, icon('shield'), el('div', {}, el('strong', {}, `Alamat kandidat: ${candidate.address}`), el('p', {}, 'Menyimpan perangkat tidak memberi izin pemeriksaan atau Ansible. Kebijakan jaringan yang berlaku tetap diperiksa server.'))), field('Nama perangkat', name), field('Jenis', kind), field('Lokasi', site), field('Port node exporter', exporter), services, field('Catatan', notes), error, el('div', { class: 'form-footer' }, button('Batal', null, closeModal), button('Jadikan perangkat', 'check', null, 'primary', { type: 'submit' })));
+      form.addEventListener('submit', async event => {
+        event.preventDefault(); error.hidden = true;
+        try {
+          const device = await api(`/api/discovery/candidates/${apiId(candidate.id)}/convert`, { method: 'POST', body: { name: name.value.trim(), kind: kind.value, site: site.value.trim(), services: $$('input[name="service"]:checked', services).map(input => input.value), notes: notes.value.trim(), parent_id: null, exporter_port: Number(exporter.value) } });
+          toast('Kandidat dikonversi menjadi perangkat inventaris.'); openDevice(device.id); loadPage();
+        } catch (err) { error.replaceChildren(errorBox(err)); error.hidden = false; }
+      });
+      $('#dialog-body').replaceChildren(form); name.focus();
+    } catch (error) { modalError(error, version, () => convertCandidate(candidate)); }
+  }
+  function rejectCandidate(candidate) {
+    if (!canWrite()) return;
+    confirmAction({ title: 'Tolak kandidat IP?', environment: candidate.environment, description: `${candidate.address} tidak akan dihubungi atau dibuat sebagai perangkat.`, note: 'Catatan penolakan (opsional)', danger: true, label: 'Tolak kandidat', submit: async ({ note }) => { await api(`/api/discovery/candidates/${apiId(candidate.id)}`, { method: 'PATCH', body: { state: 'rejected', note: note || '' } }); toast('Kandidat ditolak.'); loadPage(); } });
+  }
   function toggleAutoApprove(device) {
     if (!canApprove()) return;
     const enable = !device.auto_approve;
@@ -762,8 +877,8 @@
     try {
       const status = await api('/api/ai/status').catch(() => ({ available: false }));
       if (version !== state.modalVersion) return;
-      if (!status.available || !canWrite()) {
-        container.replaceChildren(el('h3', {}, 'Analisis asisten (opsional)'), el('p', { class: 'muted' }, 'Asisten AI tidak aktif pada layanan ini. Aplikasi tetap berfungsi penuh tanpa fitur ini.'));
+      if (!canWrite()) {
+        container.replaceChildren(el('h3', {}, 'Analisis fakta (opsional)'), el('p', { class: 'muted' }, 'Akses baca saja tidak dapat meminta ringkasan tambahan.'));
         return;
       }
       const analyse = button('Buat analisis', 'bolt', async () => {
@@ -779,12 +894,13 @@
               container.append(el('div', { class: 'detail-section' }, el('div', { class: 'section-heading' }, el('h3', {}, 'Saran tindak lanjut'), el('span', { class: 'ai-source' }, icon('bolt'), `${result.precedent_count || 0} preseden · baca saja`)), el('div', { class: 'ai-summary preserve-lines' }, result.suggestions)));
             } catch (error) { container.append(errorBox(error)); } finally { followup.disabled = false; }
           }, 'secondary');
-          container.replaceChildren(el('div', { class: 'section-heading' }, el('h3', {}, 'Analisis asisten'), el('span', { class: 'ai-source' }, icon('bolt'), 'AI · ' + (analysis.model || 'asisten') + ' · baca saja')), el('div', { class: 'ai-summary preserve-lines' }, analysis.summary), el('div', { class: 'form-footer' }, followup));
+          const local = analysis.source === 'local-retrieval';
+          container.replaceChildren(el('div', { class: 'section-heading' }, el('h3', {}, local ? 'Analisis fakta lokal' : 'Analisis asisten'), el('span', { class: 'ai-source' }, icon(local ? 'book' : 'bolt'), local ? 'FAKTA LOKAL · baca saja' : 'AI · ' + (analysis.model || 'asisten') + ' · baca saja')), el('div', { class: 'ai-summary preserve-lines' }, analysis.summary), ...(analysis.provider_error ? [el('p', { class: 'field-hint' }, 'Penyedia AI sedang tidak tersedia; menampilkan fakta lokal.')] : []), el('div', { class: 'form-footer' }, followup));
         } catch (error) {
           if (version === state.modalVersion) container.replaceChildren(el('h3', {}, 'Analisis asisten'), errorBox(error), el('div', { class: 'form-footer' }, analyse));
         } finally { analyse.disabled = false; }
       }, 'primary');
-      container.replaceChildren(el('h3', {}, 'Analisis asisten (opsional)'), el('p', { class: 'muted' }, 'Minta ringkasan berdasarkan data insiden yang tersimpan. Tidak ada tindakan yang akan dijalankan.'), el('div', { class: 'form-footer' }, analyse));
+      container.replaceChildren(el('h3', {}, 'Analisis fakta (opsional)'), el('p', { class: 'muted' }, 'Fakta lokal selalu tersedia; AI eksternal hanya memperkaya narasi bila penyedia siap. Tidak ada tindakan yang akan dijalankan.'), el('div', { class: 'form-footer' }, analyse));
     } catch (error) {
       if (version === state.modalVersion) container.replaceChildren(el('h3', {}, 'Analisis asisten (opsional)'), errorBox(error));
     }
@@ -882,7 +998,7 @@
     if (canWrite() && ['awaiting_approval', 'queued'].includes(job.status)) actions.push(button('Batalkan pekerjaan', 'close', () => cancelJob(job), 'danger-ghost', { 'data-focus-key': 'cancel-job' }));
     actionNode.replaceChildren(...actions);
     if (activeKey) $$('[data-focus-key]', actionNode).find(node => node.dataset.focusKey === activeKey)?.focus({ preventScroll: true });
-    $('#job-live-detail').replaceChildren(el('dl', { class: 'detail-list' }, ...detailPair('ID pekerjaan', `#${job.id}`), ...detailPair('Diajukan oleh', job.requester || actorName(job.requested_by)), ...detailPair('Disetujui oleh', job.approver || actorName(job.approved_by)), ...detailPair('Dibuat', date(job.created_at, true)), ...detailPair('Mulai', job.started_at ? date(job.started_at, true) : 'Belum dimulai'), ...detailPair('Selesai', job.finished_at ? date(job.finished_at, true) : 'Belum selesai')));
+    $('#job-live-detail').replaceChildren(el('dl', { class: 'detail-list' }, ...detailPair('ID pekerjaan', `#${job.id}`), ...detailPair('Diajukan oleh', job.requester || actorName(job.requested_by)), ...detailPair('Disetujui oleh', job.approver || actorName(job.approved_by)), ...detailPair('Retry aman', job.automatic_retry_count ? `Digunakan ${job.automatic_retry_count} kali` : 'Belum digunakan'), ...(job.interruption_reason ? detailPair('Catatan interupsi', job.interruption_reason) : []), ...detailPair('Dibuat', date(job.created_at, true)), ...detailPair('Mulai', job.started_at ? date(job.started_at, true) : 'Belum dimulai'), ...detailPair('Selesai', job.finished_at ? date(job.finished_at, true) : 'Belum selesai')));
     const log = $('#job-live-logs');
     const nearEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 35;
     const logText = job.logs || (job.status === 'awaiting_approval' ? 'Belum dieksekusi. Menunggu persetujuan administrator.' : job.status === 'queued' ? 'Menunggu worker. Log akan muncul setelah eksekusi dimulai.' : 'Belum ada log yang dilaporkan oleh worker.');
@@ -1006,7 +1122,7 @@
       output.textContent = 'Asisten sedang membaca data operasional…';
       try {
         const result = await api(`${route}?${query({ environment: state.environment })}`, { method: 'POST', body: {} });
-        if (modalCurrent(version)) output.replaceChildren(el('div', { class: 'section-heading' }, el('strong', {}, label), el('span', { class: 'ai-source' }, icon('bolt'), result.model || 'AI')), el('div', { class: 'preserve-lines' }, result[key]));
+        if (modalCurrent(version)) { const local = result.source === 'local-retrieval'; output.replaceChildren(el('div', { class: 'section-heading' }, el('strong', {}, label), el('span', { class: 'ai-source' }, icon(local ? 'book' : 'bolt'), local ? 'FAKTA LOKAL' : (result.model || 'AI'))), el('div', { class: 'preserve-lines' }, result[key])); }
       } catch (error) { if (modalCurrent(version)) output.replaceChildren(errorBox(error)); }
     }, 'secondary');
     const form = el('form', {}, el('div', { class: 'ai-provider-note' }, icon('shield'), el('span', {}, `Lingkungan aktif: ${state.environment === 'real' ? 'REAL · data aktual' : 'DEMO · data sintetis'}. Jawaban hanya memakai data lingkungan ini dan tidak menjalankan tindakan apa pun.`)), output, el('div', { class: 'form-footer' }, insight('Prioritaskan insiden', '/api/ai/triage', 'triage'), insight('Buat handover', '/api/ai/handover', 'handover')), field('Pertanyaan', question), el('div', { class: 'form-footer' }, button('Tutup', null, closeModal), submit));
@@ -1016,7 +1132,7 @@
       submit.disabled = true; output.textContent = 'Asisten sedang membaca data operasional…';
       try {
         const result = await api(`/api/ai/ask?${query({ environment: state.environment })}`, { method: 'POST', body: { question: question.value.trim() } });
-        if (modalCurrent(version)) output.replaceChildren(el('div', { class: 'section-heading' }, el('strong', {}, 'Jawaban asisten'), el('span', { class: 'ai-source' }, icon('bolt'), result.model || 'AI')), el('div', { class: 'preserve-lines' }, result.answer));
+        if (modalCurrent(version)) { const local = result.source === 'local-retrieval'; output.replaceChildren(el('div', { class: 'section-heading' }, el('strong', {}, local ? 'Fakta lokal' : 'Jawaban asisten'), el('span', { class: 'ai-source' }, icon(local ? 'book' : 'bolt'), local ? 'FAKTA LOKAL' : (result.model || 'AI'))), el('div', { class: 'preserve-lines' }, result.answer)); }
       } catch (error) { if (modalCurrent(version)) output.replaceChildren(errorBox(error)); }
       finally { submit.disabled = false; }
     });

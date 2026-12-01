@@ -155,6 +155,33 @@ class WorkerTests(unittest.TestCase):
             self.assertTrue(popen.call_args.kwargs['start_new_session'])
             self.assertFalse(Path(command[-1][1:]).exists())
 
+    @patch('worker.db.audit')
+    @patch('worker.db.execute')
+    @patch('worker.db.one')
+    @patch('worker.db.rows')
+    def test_interrupted_ensure_service_retries_once(self, rows, one, execute, audit):
+        job = dict(self.job, device_id=1, action='ensure_service', service='ssh', approved_by=2,
+                   approved_at=datetime.now(), created_at=datetime.now(), automatic_retry_count=0)
+        rows.return_value = [job]
+        one.side_effect = [self.device, {'role': 'admin'}]
+        recovered, failed = worker.recover_interrupted_jobs(self.config)
+        self.assertEqual((recovered, failed), (1, 0))
+        self.assertIn("status='queued'", execute.call_args.args[0])
+        audit.assert_called_once()
+
+    @patch('worker.db.audit')
+    @patch('worker.db.execute')
+    @patch('worker.db.one')
+    @patch('worker.db.rows')
+    def test_interrupted_restart_fails_closed(self, rows, one, execute, audit):
+        job = dict(self.job, device_id=1, action='restart_service', service='ssh', created_at=datetime.now())
+        rows.return_value = [job]
+        one.return_value = self.device
+        recovered, failed = worker.recover_interrupted_jobs(self.config)
+        self.assertEqual((recovered, failed), (0, 1))
+        self.assertIn("status='failed'", execute.call_args.args[0])
+        audit.assert_called_once()
+
     def test_metric_anomaly_requires_baseline_and_large_deviation(self):
         now = worker.time.time()
         history = {1: {'cpu': [(now - 900 + step * 30, 35) for step in range(20)] + [(now - 10, 82)]}}

@@ -1,4 +1,6 @@
 """JalaTantra HTTP API. Device checks and automation run only in the worker."""
+import csv
+import io
 import ipaddress
 import json
 import re
@@ -7,6 +9,7 @@ from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
 from flask import Flask, g, jsonify, request
+from werkzeug.security import generate_password_hash
 
 import ai
 import db
@@ -108,6 +111,40 @@ def parent_valid(cursor, parent_id, env, own_id=None):
         parent_id = parent['parent_id']
 
 
+def parse_import_content(content):
+    if not isinstance(content, str) or not content.strip() or len(content) > 50000 or '\x00' in content:
+        fail('Daftar alamat tidak valid atau terlalu besar.')
+    lines = [line for line in content.splitlines() if line.strip()]
+    if len(lines) > 500:
+        fail('Maksimal 500 alamat per impor.')
+    reader = csv.DictReader(io.StringIO(content)) if lines and 'address' in lines[0].casefold() else None
+    source = reader if reader is not None else ({'address': line.strip()} for line in lines)
+    result, seen = [], set()
+    for number, row in enumerate(source, 2 if reader is not None else 1):
+        if reader is not None:
+            row = {str(key).casefold(): (value or '') for key, value in row.items() if key is not None}
+        raw = (row.get('address') or '').strip()
+        try:
+            address = str(ipaddress.ip_address(raw))
+        except ValueError:
+            fail(f'Alamat pada baris {number} bukan IP literal yang valid.')
+        ip = ipaddress.ip_address(address)
+        if ip.is_multicast or ip.is_unspecified or ip.is_link_local:
+            fail(f'Alamat pada baris {number} tidak diizinkan.')
+        if address in seen:
+            continue
+        seen.add(address)
+        kind = (row.get('kind') or 'server').strip().casefold()
+        if kind not in ('server', 'router', 'switch', 'storage'):
+            fail(f'Jenis perangkat pada baris {number} tidak valid.')
+        result.append({'address': address, 'name': text(row.get('name') or '', 'Nama kandidat', 80),
+                       'site': text(row.get('site') or '', 'Lokasi kandidat', 100), 'kind': kind,
+                       'notes': text(row.get('notes') or '', 'Catatan kandidat', 4000)})
+    if not result:
+        fail('Tidak ada alamat kandidat yang dapat diimpor.')
+    return result
+
+
 def validate_device(data, current=None):
     result = {} if current is None else {key: current[key] for key in DEVICE_FIELDS if key != 'services'}
     if current is not None:
@@ -203,6 +240,9 @@ def result_limit(default=100, maximum=500):
 
 
 def allow_ai_request():
+    # Local facts/retrieval are unlimited; only an enabled external provider consumes this budget.
+    if not ai.status().get('available'):
+        return
     now = time.monotonic()
     entries = [stamp for stamp in _ai_requests.get(g.user['id'], []) if now - stamp < AI_WINDOW_SECONDS]
     if len(entries) >= AI_REQUEST_LIMIT:
@@ -211,6 +251,34 @@ def allow_ai_request():
              {'Retry-After': str(remaining)})
     entries.append(now)
     _ai_requests[g.user['id']] = entries
+
+
+def public_user(row):
+    value = db.public(row)
+    return {key: value.get(key) for key in ('id', 'username', 'role', 'disabled', 'created_at')}
+
+
+def valid_username(value):
+    if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{2,79}', value):
+        fail('Nama pengguna harus 3–80 karakter: huruf, angka, titik, garis bawah, atau tanda hubung.')
+    return value
+
+
+def target_user(cursor, identifier):
+    positive_id(identifier, 'ID pengguna')
+    cursor.execute('SELECT id,username,role,disabled,created_at FROM users WHERE id=%s FOR UPDATE', (identifier,))
+    row = cursor.fetchone()
+    if not row:
+        fail('Pengguna tidak ditemukan.', 404)
+    return row
+
+
+def can_change_admin(cursor, user, role, enabled):
+    if user['role'] != 'admin' or user['disabled'] or (role == 'admin' and enabled):
+        return
+    cursor.execute("SELECT id FROM users WHERE role='admin' AND disabled=0 FOR UPDATE")
+    if len(cursor.fetchall()) <= 1:
+        fail('Admin aktif terakhir tidak dapat diturunkan atau dinonaktifkan.', 409)
 
 
 def public_job(identifier, cursor=None):
@@ -272,6 +340,90 @@ app.add_url_rule('/api/password', 'password', security.change_password, methods=
 @app.get('/api/session')
 def session():
     return jsonify(security.session_view())
+
+
+@app.get('/api/users')
+def list_users():
+    require_admin()
+    rows = db.rows('SELECT id,username,role,disabled,created_at FROM users ORDER BY username,id')
+    return jsonify({'items': [public_user(row) for row in rows]})
+
+
+@app.post('/api/users')
+def create_user():
+    require_admin()
+    data = payload(('username', 'password', 'role'), ('username', 'password', 'role'))
+    username = valid_username(data['username'])
+    password = text(data['password'], 'Kata sandi (minimal 12 karakter)', 1024, 12, strip=False)
+    if data['role'] not in ('admin', 'operator', 'viewer'):
+        fail('Peran pengguna tidak valid.')
+    with db.connection() as client, client.cursor() as cursor:
+        cursor.execute('INSERT INTO users(username,password_hash,role) VALUES(%s,%s,%s)',
+                       (username, generate_password_hash(password, method='scrypt'), data['role']))
+        identifier = cursor.lastrowid
+        audit(cursor, 'user_created', 'system', 'Pengguna dibuat: ' + username + ' (' + data['role'] + ').')
+        result = public_user(target_user(cursor, identifier))
+    return jsonify(result), 201
+
+
+@app.patch('/api/users/<int:identifier>')
+def edit_user(identifier):
+    require_admin()
+    data = payload(('role', 'enabled'))
+    if not data:
+        fail('Tidak ada perubahan yang diberikan.')
+    if 'role' in data and data['role'] not in ('admin', 'operator', 'viewer'):
+        fail('Peran pengguna tidak valid.')
+    if 'enabled' in data and not isinstance(data['enabled'], bool):
+        fail('Nilai enabled harus true atau false.')
+    with db.connection() as client, client.cursor() as cursor:
+        user = target_user(cursor, identifier)
+        role = data.get('role', user['role'])
+        enabled = data.get('enabled', not bool(user['disabled']))
+        if identifier == g.user['id'] and (role != user['role'] or not enabled):
+            fail('Admin tidak dapat menurunkan peran atau menonaktifkan akun sendiri.', 409)
+        can_change_admin(cursor, user, role, enabled)
+        cursor.execute('UPDATE users SET role=%s,disabled=%s WHERE id=%s', (role, 0 if enabled else 1, identifier))
+        if not enabled or role != user['role']:
+            cursor.execute('DELETE FROM sessions WHERE user_id=%s', (identifier,))
+        changes = []
+        if role != user['role']:
+            changes.append('peran ' + role)
+        if enabled != (not bool(user['disabled'])):
+            changes.append('diaktifkan' if enabled else 'dinonaktifkan')
+        audit(cursor, 'user_updated', 'system', 'Pengguna ' + user['username'] + ': ' + ', '.join(changes or ['diperbarui']) + '.')
+        result = public_user(target_user(cursor, identifier))
+    return jsonify(result)
+
+
+@app.post('/api/users/<int:identifier>/reset-password')
+def reset_user_password(identifier):
+    require_admin()
+    data = payload(('password',), ('password',))
+    password = text(data['password'], 'Kata sandi (minimal 12 karakter)', 1024, 12, strip=False)
+    with db.connection() as client, client.cursor() as cursor:
+        user = target_user(cursor, identifier)
+        if identifier == g.user['id']:
+            fail('Gunakan Ubah kata sandi pada menu profil untuk akun sendiri.', 409)
+        cursor.execute('UPDATE users SET password_hash=%s WHERE id=%s',
+                       (generate_password_hash(password, method='scrypt'), identifier))
+        cursor.execute('DELETE FROM sessions WHERE user_id=%s', (identifier,))
+        audit(cursor, 'user_password_reset', 'system', 'Kata sandi direset dan sesi dicabut: ' + user['username'] + '.')
+    return jsonify({'ok': True})
+
+
+@app.post('/api/users/<int:identifier>/revoke-sessions')
+def revoke_user_sessions(identifier):
+    require_admin()
+    payload(())
+    with db.connection() as client, client.cursor() as cursor:
+        user = target_user(cursor, identifier)
+        if identifier == g.user['id']:
+            fail('Gunakan Keluar pada menu profil untuk sesi akun sendiri.', 409)
+        cursor.execute('DELETE FROM sessions WHERE user_id=%s', (identifier,))
+        revoked = cursor.rowcount
+        audit(cursor, 'user_sessions_revoked', 'system', 'Sesi dicabut untuk ' + user['username'] + ': ' + str(revoked) + '.')
+    return jsonify({'ok': True, 'revoked': revoked})
 
 
 @app.get('/api/catalog')
@@ -373,6 +525,89 @@ def delete_device(identifier):
             fail('Pindahkan atau arsipkan perangkat anak terlebih dahulu.', 409)
         cursor.execute('UPDATE devices SET archived_at=UTC_TIMESTAMP(6),updated_at=UTC_TIMESTAMP(6) WHERE id=%s', (identifier,))
         audit(cursor, 'device_archived', target['environment'], 'Perangkat diarsipkan.', identifier)
+    return jsonify({'ok': True})
+
+
+@app.get('/api/discovery/candidates')
+def list_discovery_candidates():
+    require_operator()
+    env = environment()
+    rows = db.rows('SELECT c.*,i.label AS import_label,u.username AS imported_by,d.id AS existing_device_id FROM discovery_candidates c '
+                   'JOIN discovery_imports i ON i.id=c.import_id JOIN users u ON u.id=i.created_by '
+                   'LEFT JOIN devices d ON d.environment=c.environment AND d.address=c.address AND d.archived_at IS NULL '
+                   "WHERE c.environment=%s AND c.state='imported' ORDER BY c.id DESC LIMIT 500", (env,))
+    return jsonify({'items': [db.public(row) for row in rows]})
+
+
+@app.post('/api/discovery/imports')
+def import_discovery_candidates():
+    require_operator()
+    data = payload(('environment', 'label', 'content'), ('environment', 'content'))
+    if data['environment'] not in ('demo', 'real'):
+        fail('Lingkungan harus demo atau real.')
+    label = text(data.get('label', 'Import daftar IP'), 'Label impor', 120, 1)
+    candidates = parse_import_content(data['content'])
+    with db.connection() as client, client.cursor() as cursor:
+        cursor.execute('INSERT INTO discovery_imports(environment,label,created_by,row_count) VALUES(%s,%s,%s,%s)',
+                       (data['environment'], label, g.user['id'], len(candidates)))
+        import_id = cursor.lastrowid
+        for candidate in candidates:
+            cursor.execute('INSERT INTO discovery_candidates(import_id,environment,address,name,site,kind,notes) '
+                           'VALUES(%s,%s,%s,%s,%s,%s,%s)',
+                           (import_id, data['environment'], candidate['address'], candidate['name'], candidate['site'],
+                            candidate['kind'], candidate['notes']))
+        audit(cursor, 'discovery_imported', data['environment'],
+              f'{len(candidates)} kandidat IP diimpor tanpa pemeriksaan atau otomasi.')
+    return jsonify({'import_id': import_id, 'count': len(candidates)}), 201
+
+
+@app.post('/api/discovery/candidates/<int:identifier>/convert')
+def convert_discovery_candidate(identifier):
+    require_operator()
+    data = payload(('name', 'kind', 'site', 'services', 'notes', 'parent_id', 'exporter_port'), ('name', 'services'))
+    with db.connection() as client, client.cursor() as cursor:
+        positive_id(identifier, 'ID kandidat')
+        cursor.execute('SELECT * FROM discovery_candidates WHERE id=%s FOR UPDATE', (identifier,))
+        candidate = cursor.fetchone()
+        if not candidate or candidate['state'] != 'imported':
+            fail('Kandidat tidak tersedia untuk dikonversi.', 404)
+        values = validate_device({**data, 'address': candidate['address'], 'environment': candidate['environment']})
+        cursor.execute('SELECT id FROM devices WHERE environment=%s AND address=%s AND archived_at IS NULL LIMIT 1 FOR UPDATE',
+                       (values['environment'], values['address']))
+        if cursor.fetchone():
+            fail('Alamat kandidat sudah tercatat sebagai perangkat aktif.', 409)
+        parent_valid(cursor, values['parent_id'], values['environment'])
+        cursor.execute('INSERT INTO devices(name,address,environment,kind,site,services_json,notes,parent_id,exporter_port,metric_key) '
+                       'VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',
+                       (values['name'], values['address'], values['environment'], values['kind'], values['site'],
+                        json.dumps(values['services']), values['notes'], values['parent_id'], values['exporter_port'], ''))
+        device_id = cursor.lastrowid
+        if values['environment'] == 'demo':
+            sync_demo_state(cursor, device_id, values['services'], create=True)
+        cursor.execute("UPDATE discovery_candidates SET state='converted',device_id=%s,decided_by=%s,decided_at=UTC_TIMESTAMP(6) WHERE id=%s",
+                       (device_id, g.user['id'], identifier))
+        audit(cursor, 'discovery_converted', values['environment'],
+              'Kandidat dikonversi menjadi inventaris; kebijakan jaringan tetap berlaku.', device_id)
+        result = public_device(device(device_id, cursor))
+    return jsonify(result), 201
+
+
+@app.patch('/api/discovery/candidates/<int:identifier>')
+def reject_discovery_candidate(identifier):
+    require_operator()
+    data = payload(('state', 'note'), ('state',))
+    if data['state'] != 'rejected':
+        fail('Status kandidat tidak valid.')
+    note = text(data.get('note', ''), 'Catatan penolakan', 500)
+    with db.connection() as client, client.cursor() as cursor:
+        positive_id(identifier, 'ID kandidat')
+        cursor.execute('SELECT * FROM discovery_candidates WHERE id=%s FOR UPDATE', (identifier,))
+        candidate = cursor.fetchone()
+        if not candidate or candidate['state'] != 'imported':
+            fail('Kandidat tidak tersedia.', 404)
+        cursor.execute("UPDATE discovery_candidates SET state='rejected',decision_note=%s,decided_by=%s,decided_at=UTC_TIMESTAMP(6) WHERE id=%s",
+                       (note or None, g.user['id'], identifier))
+        audit(cursor, 'discovery_rejected', candidate['environment'], 'Kandidat IP ditolak: ' + candidate['address'])
     return jsonify({'ok': True})
 
 

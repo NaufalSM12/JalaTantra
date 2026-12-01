@@ -83,7 +83,7 @@
     owner: root
     group: jalatantra
     mode: "0640"
-  loop: [db.py, schema.sql, policy.py, bootstrap.py, server.py, security.py, metrics.py, worker.py, ai.py]
+  loop: [db.py, schema.sql, policy.py, bootstrap.py, server.py, security.py, metrics.py, worker.py, ai.py, retrieval.py, notifications.py]
   notify: Restart JalaTantra services
 
 - name: Install root-owned static assets and fixed playbooks
@@ -107,6 +107,16 @@
   loop:
     - { src: config.json.j2, dest: config }
     - { src: config.json.j2, dest: worker }
+  no_log: true
+  notify: Restart JalaTantra services
+
+- name: Install worker-only SMTP settings
+  ansible.builtin.template:
+    src: smtp.json.j2
+    dest: /etc/jalatantra/smtp.json
+    owner: root
+    group: root
+    mode: "0600"
   no_log: true
   notify: Restart JalaTantra services
 

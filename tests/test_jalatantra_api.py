@@ -222,6 +222,33 @@ class APITests(unittest.TestCase):
         self.assert_error(self.write('/api/jobs/12/approve', {'confirmation': 'edge-gw01'}), 403)
         self.connection.assert_not_called()
 
+    def test_non_admin_cannot_manage_users(self):
+        for role in ('viewer', 'operator'):
+            self.role = role
+            self.assert_error(self.client.get('/api/users'), 403)
+            self.assert_error(self.write('/api/users', {'username': 'user01', 'password': 'safe-password-123', 'role': 'viewer'}), 403)
+            self.assert_error(self.write('/api/users/9', {'enabled': False}, method='PATCH'), 403)
+        self.connection.assert_not_called()
+
+    def test_admin_creates_user_without_returning_password(self):
+        self.role = 'admin'
+        created = {'id': 9, 'username': 'operator01', 'role': 'operator', 'disabled': 0,
+                   'created_at': datetime.now(timezone.utc).replace(tzinfo=None)}
+        self.script([('INSERT INTO users', None, 9), ('INSERT INTO audit_events', None), ('SELECT id,username,role,disabled,created_at FROM users', created)])
+        response = self.write('/api/users', {'username': 'operator01', 'password': 'safe-password-123', 'role': 'operator'})
+        self.assertEqual(response.status_code, 201, response.json)
+        self.assertEqual(response.json['username'], 'operator01')
+        self.assertNotIn('password', response.json)
+
+    def test_import_parser_never_accepts_hostnames_or_subnets(self):
+        self.assertEqual(server.parse_import_content('192.0.2.1\n192.0.2.2'), [
+            {'address': '192.0.2.1', 'name': '', 'site': '', 'kind': 'server', 'notes': ''},
+            {'address': '192.0.2.2', 'name': '', 'site': '', 'kind': 'server', 'notes': ''},
+        ])
+        for content in ('localhost', '192.0.2.0/24', '192.0.2.1:22', '224.0.0.1'):
+            with self.subTest(content=content):
+                self.assert_error(self.write('/api/discovery/imports', {'environment': 'demo', 'content': content}), 400)
+
     def test_input_validation_and_immutable_fields(self):
         valid = {'name': 'node01', 'address': '127.0.0.1', 'environment': 'demo'}
         for change in ({'name': 'bad name'}, {'name': 'a' * 81}, {'address': 'localhost'}, {'address': '224.0.0.1'},
@@ -470,6 +497,15 @@ class APITests(unittest.TestCase):
         self.assertNotEqual(params[0], token)
         self.assertEqual(params[2], response.json['csrf_token'])
         self.assertNotIn('password_hash', response.get_data(as_text=True))
+
+    def test_disabled_user_cannot_log_in(self):
+        self.client.delete_cookie(security.COOKIE)
+        user = {'id': 8, 'username': 'disabled1', 'role': 'viewer', 'password_hash': self.password_hash, 'disabled': 1}
+        cursor = self.script(self.login_script(user) + [('UPDATE login_attempts', None)])
+        response = self.write('/api/login', {'username': 'disabled1', 'password': self.password})
+        self.assert_error(response, 401)
+        self.assertEqual(cursor.calls[-1][1][0], 1)
+        self.assertFalse(any('INSERT INTO sessions' in sql for sql, _ in cursor.calls))
 
     def test_failed_absent_user_uses_dummy_hash_and_commits_limiter(self):
         cursor = self.script(self.login_script(None) + [('UPDATE login_attempts', None)])

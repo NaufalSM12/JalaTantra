@@ -35,13 +35,14 @@ Mode Real diinisialisasi dengan `localhost`. Layanan yang tidak aktif, termasuk 
 - Database operasional: MariaDB, berisi akun, sesi, perangkat, pemeriksaan, insiden, pekerjaan, dan audit.
 - Metrik: Prometheus dan Node Exporter; endpoint backend membatasi query yang dapat dijalankan.
 - DNS: Bind9.
-- Otomatisasi: worker terpisah, empat playbook tetap (audit, diagnosis, pastikan layanan, restart), target inventory yang didaftarkan operator sistem.
+- Otomatisasi: worker terpisah dengan katalog playbook tetap (audit, kumpulkan bukti, diagnosis, pastikan layanan, restart, reload terbatas), target inventory yang didaftarkan operator sistem.
 - Grafana: komponen monitoring internal, tetap tersedia untuk operator pada loopback port 3000; bukan antarmuka utama produk.
 - Asisten AI opsional: ringkasan insiden, saran tindak lanjut, dan tanya-jawab baca-saja; worker mendeteksi anomali metrik terhadap baseline tanpa memicu otomasi.
+- Notifikasi Gmail opsional: outbox transaksional dengan prefix `[DEMO]` untuk data simulasi, retry terbatas, dan deduplikasi event.
 
 Aplikasi web berjalan sebagai akun OS `jalatantra` tanpa privilege root. Autentikasi database web memakai Unix socket. Worker berjalan terpisah dengan akun database khusus dan credential root-only; source, konfigurasi target, dan playbook dimiliki root. Worker menolak action, service, alamat, atau revisi konfigurasi yang tidak sesuai rencana yang disetujui. Browser tidak menerima endpoint shell, SQL, URL probe bebas, atau unggahan playbook.
 
-Peran akun: `viewer` membaca, `operator` mengelola inventaris/insiden dan meminta tindakan, `admin` menyetujui tindakan. Deployment membuat satu admin awal; pengelolaan akun tambahan belum tersedia di UI. Sesi memakai cookie HttpOnly/SameSite Strict, token CSRF, pemeriksaan origin, dan pembatasan percobaan login.
+Peran akun: `viewer` membaca, `operator` mengelola inventaris/insiden dan meminta tindakan, `admin` menyetujui tindakan serta mengelola akun melalui halaman Pengguna. Perubahan peran, nonaktifkan akun, reset kata sandi, dan pencabutan sesi tercatat; admin aktif terakhir tidak dapat dinonaktifkan. Sesi memakai cookie HttpOnly/SameSite Strict, token CSRF, pemeriksaan origin, dan pembatasan percobaan login.
 
 ## Deployment Ubuntu
 
@@ -105,6 +106,6 @@ python3 tools/check_local.py
 
 - Default semua listener terbatas loopback. Untuk akses jarak jauh, gunakan SSH tunnel. Publikasi jaringan membutuhkan HTTPS, secure cookies, firewall, backup, dan evaluasi keamanan deployment; jangan membuka HTTP langsung ke internet.
 - Pemeriksaan layanan berbasis DNS, TCP, dan health endpoint tetap, bukan pemindaian port bebas atau SNMP. Status UP layanan TCP hanya membuktikan koneksi port berhasil. Probe MariaDB localhost juga menjalankan SELECT 1; target remote hanya diuji koneksi TCP.
-- Worker memeriksa sampai 200 perangkat aktif per siklus dan menjalankan satu pekerjaan pada satu waktu. Pekerjaan perubahan yang terinterupsi tidak diputar ulang otomatis.
-- Tidak ada retensi otomatis riwayat MariaDB, notifikasi eksternal, penemuan perangkat otomatis, atau pengelolaan pengguna melalui UI. Prometheus menggunakan retensi bawaan 15 hari.
+- Worker memeriksa seluruh perangkat aktif dalam batch 200 target dengan probe paralel terbatas dan menjalankan satu pekerjaan perubahan pada satu waktu. Hanya `ensure_service` yang terinterupsi dapat diantrekan ulang satu kali setelah validasi ulang; restart/reload dan hasil ambigu tetap gagal tertutup.
+- Riwayat MariaDB dipangkas otomatis: pemeriksaan 30 hari, pekerjaan 180 hari, audit 400 hari, dan notifikasi terminal 90 hari. Notifikasi Gmail memakai outbox/retry bila dikonfigurasi lewat Vault; default-nya nonaktif. Import daftar IP menghasilkan kandidat inventaris tanpa scanning, ping, atau otomasi. Penemuan jaringan bebas tetap tidak tersedia. Prometheus menggunakan retensi bawaan 15 hari.
 - Sebelum penggunaan produksi, siapkan backup/restore MariaDB dan konfigurasi, rotasi secret, kebijakan retensi, serta uji akses dari klien yang sebenarnya. Pengujian lokal bukan bukti kesiapan produksi atau keberhasilan deployment remote.

@@ -77,7 +77,7 @@ dengan mengubah data.
 Jalankan berurutan; catat hasil tiap lapisan pada template laporan §7.
 
 ```bash
-# 1) Unit API + worker + AI (harapan: Ran 105 tests, OK)
+# 1) Unit API + worker + AI + notifikasi + retrieval (harapan: Ran 117 tests, OK)
 MSYS_NO_PATHCONV=1 wsl.exe -d Ubuntu -u root -- python3 -B -m unittest discover \
   -s '/mnt/e/AMJ-Network infrastruktur automation/tests' -p 'test_jalatantra_*.py'
 
@@ -89,10 +89,10 @@ MSYS_NO_PATHCONV=1 wsl.exe -d Ubuntu -u root -- python3 -B -m unittest discover 
 MSYS_NO_PATHCONV=1 wsl.exe -d Ubuntu -u root -- bash -c \
   'cd "/mnt/e/AMJ-Network infrastruktur automation" && python3 tools/build_dashboards.py --check && python3 tools/check_local.py'
 
-# 4) Integrasi live (di host aplikasi; harapan: 13 kelompok passed)
+# 4) Integrasi live (di host aplikasi; harapan: 16 kelompok passed)
 printf '%s' '{"username":"admin","password":"<kata sandi admin>"}' | python3 tools/check_jalatantra.py
 
-# 5) Browser E2E (di Windows; harapan: 10 kelompok tests, errors: []  ·  pakai base_url IP WSL bila localhost terputus)
+# 5) Browser E2E (di Windows; harapan: 11 kelompok tests, errors: []  ·  pakai base_url IP WSL bila localhost terputus)
 printf '%s' '{"base_url":"http://IP-WSL:3080","username":"admin","password":"<kata sandi admin>"}' | node tools/browser_jalatantra.mjs
 ```
 
@@ -259,18 +259,18 @@ Catatan: diagnosis hanya membaca. Tidak ada perintah yang mengubah layanan, dan 
 | Ubah nama/alamat perangkat saat job antre | Job gagal di worker: "Konfigurasi perangkat berubah" |
 | Nonaktifkan auto-approve | Persetujuan admin kembali diwajibkan untuk permintaan baru |
 | (Operator) Coba ubah toggle | 403 |
-| Periksa batas | Katalog aksi tetap 4; layanan tetap whitelist; alamat tetap harus managed |
+| Periksa batas | Katalog aksi tetap 6; layanan tetap whitelist; alamat tetap harus managed; reload hanya DNS/Prometheus |
 
 ### 3.8c Asisten AI (opsional)
 
 | Langkah | Harapan |
 |---|---|
-| Sebelum dikonfigurasi | Detail insiden menampilkan "Asisten AI tidak aktif…"; aplikasi berjalan normal; `GET /api/ai/status` → `{"available": false}` |
+| Sebelum dikonfigurasi | `GET /api/ai/status` → `{"available": false}`; tombol analisis tetap menghasilkan **FAKTA LOKAL** deterministik tanpa mengirim data ke penyedia |
 | Menu profil (admin) → Pengaturan AI | Modal dengan sakelar aktif, Base URL, Kunci API (bisa tampil/sembunyi), Model ID, batas waktu & token, tombol Uji koneksi dan Ambil daftar model |
 | Isi Base URL ke provider tiruan lokal, model apa pun, kunci apa pun → Uji koneksi | Muncul hasil "Terhubung…" bila provider tiruan hidup; pesan jelas bila tidak |
 | Ambil daftar model | Daftar ID model masuk ke pilihan Model ID; kunci tidak ditampilkan |
 | Centang Aktifkan, Simpan | Toast "Asisten AI aktif"; audit `ai_settings_changed` |
-| Buka insiden | Panel "Analisis asisten" muncul dengan badge `AI · <model> · baca saja` |
+| Buka insiden lalu klik Buat analisis | Provider siap: badge `AI · <model> · baca saja`; provider tidak siap: badge **FAKTA LOKAL** dan preseden environment sama |
 | Klik Saran tindak lanjut | Saran berurutan muncul, termasuk jumlah preseden selesai; tidak ada tindakan otomatis |
 | Tombol Tanya asisten | Jawaban hanya memakai lingkungan aktif, insiden, perangkat, dan pekerjaan yang terlihat; modal juga menyediakan Prioritaskan insiden dan Buat handover |
 | Ganti Demo ↔ Real lalu bertanya | Request AI wajib membawa environment; server menolak request tanpa environment, dan jawaban tidak mencampur data lingkungan lain |
@@ -281,15 +281,37 @@ Catatan: diagnosis hanya membaca. Tidak ada perintah yang mengubah layanan, dan 
 
 Catatan: AI tidak pernah menulis ke tabel operasional, tidak memicu Ansible, dan tidak mengubah status insiden. Pengaturan disimpan di tabel `ai_settings`; kunci API tidak pernah dikembalikan ke klien.
 
-### 3.9 Aktivitas & audit
+### 3.9 Pengguna, kandidat IP, fallback lokal, dan retry aman
 
 | Langkah | Harapan |
 |---|---|
-| Buka Aktivitas setelah rangkaian uji | Entri login, device_created/updated/archived, job_requested/approved/cancelled, incident_* dengan aktor & waktu |
+| Admin → Pengguna | Halaman hanya muncul untuk admin; berisi akun, peran, status, dan aksi admin. |
+| Buat Viewer/Operator | Akun dapat login sesuai peran; kata sandi tidak pernah tampil kembali. |
+| Nonaktifkan akun uji | Semua sesi akun dicabut; login atau API berikutnya mengembalikan 401. |
+| Coba nonaktifkan admin aktif terakhir / akun admin sendiri | Ditolak 409 untuk mencegah lockout. |
+| Operator → Perangkat → Impor daftar IP | CSV atau satu IP per baris tersimpan sebagai kandidat; tidak ada probe, job, metrik, atau Ansible otomatis. |
+| Konversi kandidat | Baru sesudah konversi kandidat menjadi inventaris; allowlist dan managed host tetap diperlukan sebelum check/otomasi. |
+| Provider AI nonaktif/gagal | Tombol analisis menghasilkan badge **FAKTA LOKAL**, ringkasan deterministik, dan insiden serupa dari environment sama bila tersedia. |
+| Worker restart saat `ensure_service` running | Hanya aksi ini dapat masuk antrean ulang sekali setelah validasi ulang; restart/reload atau hasil ambigu gagal tertutup. |
+
+### 3.10 Notifikasi Gmail (opsional)
+
+| Langkah | Harapan |
+|---|---|
+| SMTP nonaktif | Worker heartbeat menampilkan `notifications: disabled`; tidak ada email maupun backlog event lama. |
+| Aktifkan SMTP + App Password dari Vault | Event audit **baru** masuk `notification_outbox`; subject Demo memakai `[DEMO]`, Real tidak. |
+| Cek dua inbox | Kedua recipient menerima subject/event yang sama; cek folder Spam saat pengujian awal. |
+| Password salah sementara | Outbox mencatat nama kelas error, retry 1 → 5 → 15 menit, lalu `failed`; secret tidak muncul di log/outbox. |
+
+### 3.11 Aktivitas & audit
+
+| Langkah | Harapan |
+|---|---|
+| Buka Aktivitas setelah rangkaian uji | Entri login, user_*, discovery_*, device_*, job_*, incident_* dengan aktor & waktu |
 | Cari kata kunci | Filter bekerja |
 | Ganti lingkungan | Jejak sesuai lingkungan terpilih |
 
-### 3.10 Lingkungan, mobile, dan aksesibilitas
+### 3.12 Lingkungan, mobile, dan aksesibilitas
 
 | Langkah | Harapan |
 |---|---|

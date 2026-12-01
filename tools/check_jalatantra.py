@@ -55,6 +55,7 @@ def main():
     report = []
     created = []
     test_users = []
+    import_ids = []
     suffix = secrets.token_hex(4)
     client.request('GET', '/api/session', expected=401)
     client.request('GET', '/api/health')
@@ -74,6 +75,27 @@ def main():
             else:
                 operator = role_client
         report.append('viewer write restriction')
+        managed_name = 'managed_viewer_' + suffix
+        managed_password = secrets.token_urlsafe(24)
+        managed = client.request('POST', '/api/users', {'username': managed_name, 'password': managed_password, 'role': 'viewer'}, expected=(200, 201))
+        test_users.append(managed['id'])
+        managed_client = Client()
+        managed_client.request('POST', '/api/login', {'username': managed_name, 'password': managed_password})
+        managed_client.request('GET', '/api/users', expected=403)
+        client.request('PATCH', f'/api/users/{managed["id"]}', {'enabled': False})
+        managed_client.request('GET', '/api/session', expected=401)
+        admin_id = client.request('GET', '/api/session')['user']['id']
+        client.request('PATCH', f'/api/users/{admin_id}', {'enabled': False}, expected=409)
+        report.append('admin user lifecycle, role boundary and immediate disabled-session revocation')
+        imported_address = '192.0.2.' + str(100 + int(suffix[-2:], 16) % 100)
+        imported = operator.request('POST', '/api/discovery/imports', {'environment': 'demo', 'label': 'Verifikasi kandidat IP', 'content': 'address,name,site,kind,notes\n' + imported_address + ',candidate-' + suffix + ',Verifikasi,server,Tidak boleh dihubungi otomatis'}, expected=(200, 201))
+        import_ids.append(imported['import_id'])
+        candidate = next(item for item in operator.request('GET', '/api/discovery/candidates?environment=demo')['items'] if item['address'] == imported_address)
+        assert not any(item['address'] == imported_address for item in operator.request('GET', '/api/devices?environment=demo')['items'])
+        imported_device = operator.request('POST', f'/api/discovery/candidates/{candidate["id"]}/convert', {'name': 'converted-' + suffix, 'kind': 'server', 'site': 'Verifikasi', 'services': ['ssh'], 'notes': 'Konversi eksplisit kandidat.', 'parent_id': None, 'exporter_port': 9100}, expected=(200, 201))
+        created.append(imported_device['id'])
+        assert imported_device['status'] == 'unknown' and imported_device['environment'] == 'demo'
+        report.append('operator imports IP candidate without contact and converts it explicitly to inventory')
         payload = {'name': 'verify-' + suffix, 'address': '192.0.2.201', 'environment': 'demo',
                    'kind': 'server', 'site': 'Verifikasi lokal', 'services': ['ssh'], 'notes': 'Perangkat pengujian otomatis; diarsipkan setelah selesai.'}
         client.request('POST', '/api/devices', payload, expected=403, csrf=False)
@@ -149,16 +171,13 @@ def main():
         if ai_status['available'] and open_incidents:
             analysis = client.request('POST', f'/api/incidents/{open_incidents[0]["id"]}/explain?environment=demo', {})
             assert analysis['read_only'] and isinstance(analysis['summary'], str) and analysis['summary'], analysis
-            followup = client.request('POST', f'/api/incidents/{open_incidents[0]["id"]}/followup?environment=demo', {}, expected=(200, 503))
-            if 'suggestions' in followup:
-                assert followup['read_only'] and isinstance(followup['suggestions'], str) and followup['suggestions'], followup
-                report.append('configured AI advisor returns read-only incident analysis and next-step suggestions')
-            else:
-                assert 'error' in followup
-                report.append('configured AI advisor preserves operational state when provider has no follow-up response')
+            followup = client.request('POST', f'/api/incidents/{open_incidents[0]["id"]}/followup?environment=demo', {})
+            assert followup['read_only'] and isinstance(followup['suggestions'], str) and followup['suggestions'], followup
+            report.append('AI advisor returns read-only analysis and next-step suggestions with local fallback')
         else:
-            client.request('POST', f'/api/incidents/{open_incidents[0]["id"]}/explain?environment=demo', {}, expected=(503,)) if open_incidents else None
-            report.append('unconfigured AI advisor reports unavailable without fabricating an analysis')
+            local = client.request('POST', f'/api/incidents/{open_incidents[0]["id"]}/explain?environment=demo', {}) if open_incidents else {'source': 'local-retrieval'}
+            assert local['source'] == 'local-retrieval', local
+            report.append('unconfigured AI advisor returns deterministic local facts without provider access')
         manual = client.request('POST', '/api/incidents', {'device_id': device_id, 'title': 'Verifikasi proses manual', 'severity': 'info', 'details': 'Pengujian siklus insiden.'}, expected=(200, 201))
         client.request('PATCH', f'/api/incidents/{manual["id"]}', {'status': 'resolved', 'note': ''}, expected=(400, 422))
         client.request('PATCH', f'/api/incidents/{manual["id"]}', {'status': 'resolved', 'note': 'Siklus insiden berhasil diuji.'})
@@ -189,6 +208,8 @@ def main():
                 if job['device_id'] == device_id and job['status'] in ('awaiting_approval', 'queued'):
                     client.request('POST', f'/api/jobs/{job["id"]}/cancel', {})
             client.request('DELETE', f'/api/devices/{device_id}', expected=(200, 204))
+        for import_id in import_ids:
+            db.execute('DELETE FROM discovery_imports WHERE id=%s', (import_id,))
         for user_id in test_users:
             db.execute("UPDATE jobs SET requested_by=(SELECT id FROM users WHERE username='admin' LIMIT 1) WHERE requested_by=%s", (user_id,))
             db.execute("UPDATE jobs SET approved_by=(SELECT id FROM users WHERE username='admin' LIMIT 1) WHERE approved_by=%s", (user_id,))

@@ -19,6 +19,7 @@ import pymysql
 
 import db
 import metrics
+import notifications
 from policy import ACTIONS, AUTO_APPROVABLE, RELOADABLE_SERVICES, SERVICE_ACTIONS, SERVICES, allowed_address, managed_host
 
 STOP = False
@@ -421,6 +422,34 @@ def process_job(job, config):
             report(f'Job {job["id"]} diagnosis attachment', error)
 
 
+def recover_interrupted_jobs(config):
+    """Retry at most once only for an idempotent service-start request."""
+    recovered, failed = 0, 0
+    for job in db.rows("SELECT * FROM jobs WHERE status='running' ORDER BY id"):
+        device = db.one('SELECT * FROM devices WHERE id=%s', (job['device_id'],))
+        safe = job['action'] == 'ensure_service' and not job.get('automatic_retry_count')
+        if safe:
+            try:
+                validate_job(job, device, config)
+            except ValueError:
+                safe = False
+        if safe:
+            db.execute("UPDATE jobs SET status='queued',automatic_retry_count=1,interruption_reason=%s,started_at=NULL,logs=CONCAT(logs,%s) WHERE id=%s AND status='running'",
+                       ('Worker berhenti sebelum verifikasi; ensure_service diantrekan ulang sekali.',
+                        '\nWorker berhenti sebelum verifikasi; retry aman satu kali diantrekan.', job['id']))
+            db.audit('System', 'job.requeued_after_interruption', job['environment'],
+                     f"Pekerjaan ensure_service #{job['id']} diantrekan ulang sekali setelah worker terputus.", job['device_id'])
+            recovered += 1
+        else:
+            db.execute("UPDATE jobs SET status='failed',finished_at=UTC_TIMESTAMP(6),interruption_reason=%s,logs=CONCAT(logs,%s) WHERE id=%s AND status='running'",
+                       ('Worker berhenti sebelum hasil terverifikasi; tidak dijalankan ulang otomatis.',
+                        '\nWorker berhenti sebelum hasil terverifikasi; tidak dijalankan ulang otomatis.', job['id']))
+            db.audit('System', 'job.interrupted', job['environment'],
+                     f"Pekerjaan #{job['id']} terputus dan membutuhkan pemeriksaan serta permintaan baru.", job['device_id'])
+            failed += 1
+    return recovered, failed
+
+
 def claim_job():
     with db.connection() as client, client.cursor() as cursor:
         cursor.execute("SELECT * FROM jobs WHERE status='queued' ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED")
@@ -463,11 +492,14 @@ def prune_history(config):
             if count < 5000:
                 break
         removed[table] = total
+    notification_days = max(1, int(config.get('notification_retention_days', 90)))
+    removed['notifications'] = execute_counting("DELETE FROM notification_outbox WHERE status IN ('sent','failed') AND created_at<%s",
+                                                (now - timedelta(days=notification_days),))
     execute_counting('DELETE FROM sessions WHERE expires_at<=%s', (now,))
     execute_counting('DELETE FROM login_attempts WHERE window_start<%s', (now - timedelta(days=1),))
     if any(removed.values()):
         db.audit('System', 'history_pruned', 'system',
-                 f"Riwayat melewati masa simpan dihapus: {removed['checks']} pemeriksaan, {removed['jobs']} pekerjaan, {removed['audit_events']} aktivitas.")
+                 f"Riwayat melewati masa simpan dihapus: {removed['checks']} pemeriksaan, {removed['jobs']} pekerjaan, {removed['audit_events']} aktivitas, {removed['notifications']} notifikasi terminal.")
 
 
 def heartbeat(detail):
@@ -484,11 +516,12 @@ def main():
     config = db.settings()
     with open(Path(config['runner_temp']) / 'worker.lock', 'w') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        db.execute("UPDATE jobs SET status='failed',finished_at=UTC_TIMESTAMP(6),logs=CONCAT(logs,'\nWorker berhenti sebelum hasil terverifikasi; tidak dijalankan ulang otomatis.') WHERE status='running'")
+        recovered, interrupted = recover_interrupted_jobs(config)
         signal.signal(signal.SIGTERM, stop)
         signal.signal(signal.SIGINT, stop)
         next_checks = next_housekeeping = next_heartbeat = 0.0
-        stats = {'jobs': 0, 'checks': 0, 'check_failures': 0, 'last_sweep': None, 'sweep_ms': None}
+        stats = {'jobs': 0, 'checks': 0, 'check_failures': 0, 'last_sweep': None, 'sweep_ms': None,
+                 'notifications': 'disabled', 'recovered_jobs': recovered, 'interrupted_jobs': interrupted}
         while not STOP:
             try:
                 now = time.monotonic()
@@ -498,8 +531,12 @@ def main():
                             housekeeping()
                             prune_history(config)
                             next_housekeeping = now + HOUSEKEEPING_INTERVAL
+                        notification_result = notifications.cycle()
+                        stats['notifications'] = notification_result.get('delivery', 'unknown')
                         heartbeat({'jobs': stats['jobs'], 'checks': stats['checks'], 'check_failures': stats['check_failures'],
-                                   'last_sweep': stats['last_sweep'], 'sweep_ms': stats['sweep_ms']})
+                                   'last_sweep': stats['last_sweep'], 'sweep_ms': stats['sweep_ms'],
+                                   'notifications': stats['notifications'], 'recovered_jobs': stats['recovered_jobs'],
+                                   'interrupted_jobs': stats['interrupted_jobs']})
                     except Exception as error:
                         report('Housekeeping', error)
                     next_heartbeat = now + HEARTBEAT_INTERVAL

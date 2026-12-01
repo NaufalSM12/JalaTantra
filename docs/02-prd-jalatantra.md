@@ -147,8 +147,9 @@ UI (lihat §11).
   (`managed_hosts` + `automation_hosts`), lalu memverifikasi hasil dengan
   pemeriksaan layanan; sukses hanya bila layanan target benar-benar aktif.
 - FR-32 Antrean dan konkurensi: satu pekerjaan aktif per aksi per perangkat;
-  klaim pekerjaan memakai lock baris; pekerjaan yatim saat worker restart ditandai
-  gagal tanpa replay otomatis.
+  klaim pekerjaan memakai lock baris. Hanya `ensure_service` terputus yang dapat
+  diantrikan ulang sekali setelah seluruh target/approval divalidasi ulang; restart,
+  reload, timeout, dan hasil ambigu gagal tertutup tanpa replay otomatis.
 - FR-33 Pembatalan hanya untuk status menunggu persetujuan/antrean; operator hanya
   boleh membatalkan pekerjaannya sendiri.
 - FR-34 Log eksekusi dan hasil terstruktur tampil live selama panel terbuka, dengan
@@ -170,7 +171,17 @@ UI (lihat §11).
 - FR-37 Katalog read-only mencakup pengumpulan bukti sistem; katalog korektif mencakup
   reload layanan hanya untuk DNS/Prometheus, dengan approval dan verifikasi yang sama
   ketatnya dengan restart.
-- FR-36 Halaman Aktivitas dengan pencarian dan filter lingkungan.
+- FR-38 Admin mengelola akun melalui UI: buat akun, ubah peran/status, reset kata sandi,
+  dan cabut sesi. Admin aktif terakhir serta akun admin sendiri dilindungi dari lockout.
+- FR-39 Operator/admin dapat mengimpor daftar IP literal sebagai kandidat inventaris.
+  Kandidat tidak diprobe, tidak masuk monitoring, dan tidak dapat diotomasi sampai
+  dikonversi secara eksplisit menjadi perangkat.
+- FR-40 Saat AI eksternal nonaktif/gagal, fakta lokal dan preseden insiden serupa dari
+  environment yang sama tetap ditampilkan secara deterministik dan baca-saja.
+- FR-41 Notifikasi email opsional memakai outbox idempoten untuk seluruh event audit baru,
+  retry terbatas, dan prefix `[DEMO]` untuk event sintetis; kredensial SMTP hanya tersedia
+  pada worker.
+- FR-42 Halaman Aktivitas dengan pencarian dan filter lingkungan.
 
 ### 5.9 Lingkungan dan pengalaman pakai
 - FR-37 Pemisah Demo/Real global dengan banner dan badge di setiap panel; preferensi
@@ -223,7 +234,8 @@ UI (lihat §11).
 - **Frontend:** HTML/CSS/JavaScript vanilla + SVG inline; tanpa framework, tanpa
   build step, tanpa dependensi eksternal.
 - **Database:** MariaDB (skema `jalatantra`): users, sessions, login_attempts,
-  devices, checks, jobs, incidents, audit_events, demo_state.
+  devices, checks, jobs, incidents, audit_events, demo_state, incident_events,
+  discovery_imports/candidates, notification_outbox, dan state worker.
 - **Worker:** proses root terpisah dengan akun DB sendiri; probe layanan,
   pemeliharaan insiden otomatis, eksekusi playbook Ansible tetap, verifikasi hasil.
 - **Metrik:** Prometheus + node_exporter; query read-only terikat inventaris;
@@ -231,7 +243,8 @@ UI (lihat §11).
 - **Dashboard internal:** Grafana (datasource Prometheus) untuk kebutuhan internal;
   bukan antarmuka pengguna produk.
 - **Otomasi:** Ansible dengan inventory tepercaya dan playbook tetap
-  (audit/ensure_service/restart_service); konfigurasi root-only.
+  (audit/collect_evidence/diagnose/ensure_service/restart_service/reload_service);
+  konfigurasi root-only.
 - **Provisioning:** playbook Ansible idempoten (role `jalatantra` + role layanan),
   bootstrap skema/seed, unit systemd tersandbox.
 
@@ -255,10 +268,10 @@ Prometheus (selector inventaris) → UI.
 
 Rilis dianggap layak bila seluruh lapisan berikut lulus pada lingkungan target:
 
-1. 105 uji unit API, worker, dan AI lulus.
+1. 117 uji unit API, worker, AI, retrieval lokal, akun, import kandidat, dan notifikasi lulus.
 2. 14 uji regresi collector demo lulus; pemeriksaan dashboard dan monitoring lokal lulus.
-3. 10 kelompok uji integrasi live lulus (otorisasi, CSRF/origin, siklus insiden,
-   persetujuan, eksekusi, pembatalan, cakupan alamat, audit, pencabutan sesi).
+3. 16 kelompok uji integrasi live lulus (otorisasi, akun, import kandidat, CSRF/origin,
+   siklus insiden, persetujuan, eksekusi, pembatalan, cakupan alamat, audit, dan sesi).
 4. Uji browser end-to-end desktop+mobile lulus tanpa error konsol/jaringan:
    login → inventaris → pemeriksaan → edit → otomasi → persetujuan → eksekusi →
    insiden → arsip → pemisah lingkungan → mobile → logout.
@@ -267,9 +280,8 @@ Rilis dianggap layak bila seluruh lapisan berikut lulus pada lingkungan target:
 
 ## 11. Di luar cakupan v1.0 (roadmap)
 
-- Notifikasi keluar (email/IM/webhook) dan eskalasi insiden.
-- Retensi/arsip otomatis checks, jobs, audit; ekspor laporan.
-- UI manajemen pengguna/peran dan reset kata sandi oleh admin.
+- Eskalasi multi-kanal (IM/webhook) dan aturan routing notifikasi lanjutan.
+- Ekspor laporan terjadwal.
 - Otomasi multi-node paralel dan playbook kustom oleh pengguna.
 - Terminasi TLS/HTTPS native dan akses publik tanpa tunnel.
 - Penemuan jaringan otomatis (topologi tetap berbasis inventaris).

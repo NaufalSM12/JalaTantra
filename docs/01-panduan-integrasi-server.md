@@ -167,6 +167,17 @@ jalatantra_automation_hosts:
     ansible_python_interpreter: /usr/bin/python3
 jalatantra_dns_probe_name: ns1.jalatantra.test
 jalatantra_prometheus_url: http://127.0.0.1:9090
+
+# Notifikasi Gmail; aktifkan setelah app password tersedia.
+jalatantra_smtp_enabled: false
+jalatantra_smtp_host: smtp.gmail.com
+jalatantra_smtp_port: 587
+jalatantra_smtp_starttls: true
+jalatantra_smtp_sender: smnaufal0@gmail.com
+jalatantra_smtp_username: smnaufal0@gmail.com
+jalatantra_smtp_recipients:
+  - smnaufal0@gmail.com
+  - naufalsidqimudzaffar@gmail.com
 ```
 
 Atur izin file:
@@ -197,6 +208,7 @@ mariadb_root_password: "GANTI_DENGAN_PASSWORD_ROOT_MARIADB_KUAT"
 mariadb_app_password: "GANTI_DENGAN_PASSWORD_APLIKASI_MARIADB_KUAT"
 grafana_admin_password: "GANTI_DENGAN_PASSWORD_ADMIN_GRAFANA_KUAT"
 jalatantra_admin_password: "GANTI_DENGAN_PASSWORD_ADMIN_JALATANTRA_MINIMAL_12_KARAKTER"
+jalatantra_smtp_password: "APP_PASSWORD_GMAIL_JIKA_NOTIFIKASI_DIAKTIFKAN"
 ```
 
 Aturan penggunaan:
@@ -369,12 +381,87 @@ sudo python3 tools/check_jalatantra.py < /run/jalatantra-test-creds.json
 sudo rm -f /run/jalatantra-test-creds.json
 ```
 
-Harapan: seluruh kelompok integrasi lulus. Uji ini memakai perangkat Demo sementara,
-menjalankan audit baca-saja pada localhost, dan tidak mengaktifkan ulang SSH yang mati.
+Harapan: 16 kelompok integrasi lulus. Uji ini memverifikasi akun admin/operator/viewer,
+kandidat IP tanpa kontak jaringan, fallback fakta lokal, approval, dan audit baca-saja
+pada localhost. Uji tidak mengaktifkan ulang SSH yang mati.
+
+### 9a. Uji Pengguna, kandidat IP, fallback lokal, dan retry
+
+Setelah masuk sebagai admin melalui portal:
+
+1. Buka **Pengguna**, buat satu akun Viewer dan satu akun Operator dengan password
+   berbeda dari admin.
+2. Login sebagai Viewer di browser lain. Pastikan Viewer tidak melihat menu Pengguna,
+   tombol impor kandidat, atau tombol perubahan. Akses langsung `/api/users` harus 403.
+3. Login sebagai Operator. Di **Perangkat**, pilih **Impor daftar IP** dan masukkan:
+   ```text
+   address,name,site,kind,notes
+   192.0.2.250,example-node,Ruang uji,server,Kandidat tidak boleh dihubungi otomatis
+   ```
+   Pastikan kandidat muncul di panel, namun tidak muncul sebagai perangkat aktif dan
+   tidak menambah job, pemeriksaan, metrik, atau target Ansible.
+4. Pilih **Jadikan perangkat**. Kandidat baru menjadi inventaris, tetapi masih tidak
+   boleh diperiksa/diotomasi bila tidak berada dalam `jalatantra_allowed_networks` dan
+   `jalatantra_managed_hosts`.
+5. Nonaktifkan akun Viewer dari halaman Pengguna. Sesi Viewer harus langsung berakhir.
+   Coba login ulang; hasilnya harus ditolak. Jangan menonaktifkan akun admin aktif
+   terakhir atau akun sendiri—server menolak tindakan ini untuk mencegah lockout.
+6. Saat provider AI dimatikan atau sedang bermasalah, buka insiden dan pilih
+   **Buat analisis**. Harapan: badge **FAKTA LOKAL**, bukan error; isi hanya fakta
+   perangkat/insiden dan preseden dari environment yang sama.
+7. Untuk retry aman, lihat detail pekerjaan setelah worker pulih dari interupsi.
+   Hanya `ensure_service` yang dapat masuk antrean ulang sekali; restart/reload,
+   timeout, dan hasil ambigu tetap membutuhkan pemeriksaan serta permintaan baru.
 
 ---
 
-## 10. Pembaruan dari GitHub
+## 10. Notifikasi Gmail/Google Workspace
+
+Notifikasi SMTP memakai `smtp.gmail.com:587` dengan STARTTLS. Konfigurasi yang
+dipilih untuk lingkungan ini:
+
+- Pengirim: `smnaufal0@gmail.com`.
+- Penerima: `smnaufal0@gmail.com` dan `naufalsidqimudzaffar@gmail.com`.
+- Event: seluruh event audit baru—termasuk insiden, pekerjaan, inventaris, akun pengguna,
+  import kandidat, perubahan auto-approve, dan aktivitas AI.
+- Subject Demo otomatis diawali `[DEMO] `.
+- Subject Real tidak memakai prefix `[DEMO]`.
+- Event sistem seperti perubahan akun memakai prefix `[SYSTEM]`.
+
+Jangan gunakan password utama Gmail. Buat **App Password** khusus setelah verifikasi
+dua langkah aktif. App Password dimasukkan ke Ansible Vault sebagai
+`jalatantra_smtp_password`; jangan dikirim melalui chat, source code, URL Git, atau
+command line.
+
+Tambahkan konfigurasi non-rahasia pada host vars:
+
+```yaml
+jalatantra_smtp_enabled: true
+jalatantra_smtp_host: smtp.gmail.com
+jalatantra_smtp_port: 587
+jalatantra_smtp_starttls: true
+jalatantra_smtp_sender: smnaufal0@gmail.com
+jalatantra_smtp_username: smnaufal0@gmail.com
+jalatantra_smtp_recipients:
+  - smnaufal0@gmail.com
+  - naufalsidqimudzaffar@gmail.com
+```
+
+Tambahkan nilai rahasia hanya di vault:
+
+```yaml
+jalatantra_smtp_password: "APP_PASSWORD_GMAIL"
+```
+
+Redeploy tag `jalatantra`. Worker mengambil seluruh event audit baru ke
+`notification_outbox`, mengirim paling banyak satu pesan per siklus, mencoba ulang
+kegagalan dengan backoff, dan mencegah duplikasi melalui `event_key`. Baris outbox
+terminal (`sent`/`failed`) dipangkas setelah 90 hari; antrean pending tidak dibuang.
+Saat SMTP pertama
+kali diaktifkan, event audit lama dilewati; hanya event baru yang dikirim. Kegagalan SMTP
+tidak menghentikan pemeriksaan atau otomasi.
+
+## 11. Pembaruan dari GitHub
 
 Selalu periksa source lokal sebelum pembaruan. Jika `git status --short` tidak kosong,
 jangan lanjutkan sebelum perubahan lokal dipahami atau dipindahkan keluar dari source.

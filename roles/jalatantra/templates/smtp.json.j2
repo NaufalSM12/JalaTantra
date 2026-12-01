@@ -1,0 +1,11 @@
+{{ {
+  'enabled': jalatantra_smtp_enabled | bool,
+  'host': jalatantra_smtp_host,
+  'port': jalatantra_smtp_port,
+  'starttls': jalatantra_smtp_starttls | bool,
+  'sender': jalatantra_smtp_sender,
+  'recipients': jalatantra_smtp_recipients,
+  'username': jalatantra_smtp_username,
+  'password': jalatantra_smtp_password,
+  'retry_minutes': jalatantra_smtp_retry_minutes
+} | to_nice_json }}
