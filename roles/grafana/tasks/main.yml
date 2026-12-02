@@ -27,7 +27,7 @@
 - name: Download and dearmor Grafana signing key
   ansible.builtin.shell: |
     set -o pipefail
-    wget -q -O - {{ grafana_apt_key_url }} | gpg --dearmor -o /etc/apt/keyrings/grafana.gpg
+    wget -q -O - {{ grafana_apt_key_url }} | gpg --batch --yes --dearmor --output /etc/apt/keyrings/grafana.gpg
   args:
     creates: /etc/apt/keyrings/grafana.gpg
     executable: /bin/bash
