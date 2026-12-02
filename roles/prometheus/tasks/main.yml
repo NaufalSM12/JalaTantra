@@ -24,11 +24,17 @@
     - "{{ prometheus_config_dir }}"
     - "{{ prometheus_data_dir }}"
 
+- name: Inspect existing Prometheus archive
+  ansible.builtin.stat:
+    path: "/tmp/prometheus-{{ prometheus_version }}.tar.gz"
+  register: prometheus_archive
+
 - name: Download Prometheus archive
   ansible.builtin.get_url:
     url: "https://github.com/prometheus/prometheus/releases/download/v{{ prometheus_version }}/prometheus-{{ prometheus_version }}.linux-{{ prometheus_arch }}.tar.gz"
     dest: "/tmp/prometheus-{{ prometheus_version }}.tar.gz"
     mode: "0644"
+  when: not prometheus_archive.stat.exists
 
 - name: Extract Prometheus archive
   ansible.builtin.unarchive:
