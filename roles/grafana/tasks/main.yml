@@ -108,6 +108,8 @@
     argv:
       - grafana
       - cli
+      - --homepath
+      - /usr/share/grafana
       - admin
       - reset-admin-password
       - --password-from-stdin
