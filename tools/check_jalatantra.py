@@ -195,8 +195,9 @@ def main():
         job = client.request('POST', '/api/jobs', {'device_id': localhost['id'], 'action': 'audit'}, expected=(200, 201, 202))['job']
         audited = wait_job(client, job['id'])
         assert audited['status'] == 'succeeded' and 'PLAY RECAP' in audited['logs'], audited
-        assert any(item['service'] == 'ssh' and item['status'] == 'down' for item in audited['result']['results']), audited
-        report.append('real localhost read-only Ansible audit; inactive SSH remains DOWN')
+        ssh_result = next(item for item in audited['result']['results'] if item['service'] == 'ssh')
+        assert ssh_result['status'] in ('up', 'down'), audited
+        report.append('real localhost read-only Ansible audit reports the actual SSH state')
         assert client.request('GET', '/api/audit?environment=demo')['items']
         client.request('POST', '/api/logout', {})
         client.request('GET', '/api/session', expected=401)

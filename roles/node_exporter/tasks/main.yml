@@ -114,3 +114,6 @@
     name: prometheus-node-exporter
     state: started
     enabled: true
+
+- name: Apply Node Exporter configuration
+  ansible.builtin.meta: flush_handlers
