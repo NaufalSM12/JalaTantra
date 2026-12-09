@@ -24,6 +24,13 @@ class ScheduleStateTests(unittest.TestCase):
         self.assertIn('INSERT INTO service_state', cursor.execute.call_args.args[0])
         self.assertEqual(cursor.execute.call_args.args[1][0], schedules.NAME)
 
+    def test_schedule_state_keeps_custom_second_interval(self):
+        cursor = Mock()
+        state = {'next_id': 2, 'items': [{'id': 1, 'interval_value': 90, 'interval_unit': 'seconds', 'interval_seconds': 90}]}
+        schedules.save(cursor, state)
+        saved = cursor.execute.call_args.args[1][1]
+        self.assertIn('"interval_seconds": 90', saved)
+
 
 if __name__ == '__main__':
     unittest.main()

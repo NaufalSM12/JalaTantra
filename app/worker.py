@@ -31,7 +31,6 @@ HOUSEKEEPING_INTERVAL = 3600
 QUEUE_TTL = timedelta(minutes=30)
 RUNNING_TTL = timedelta(minutes=10)
 APPROVAL_TTL = timedelta(days=7)
-SCHEDULE_INTERVALS = (5, 15, 60, 360, 1440)
 ANOMALY_CONFIRMATIONS = 2
 ANOMALY_RULES = {
     'cpu': 'lonjakan sedikitnya 25 poin di atas baseline dengan nilai 70% ke atas',
@@ -218,11 +217,11 @@ def enqueue_due_schedules(config):
         for schedule in state['items']:
             if not schedule.get('enabled') or not schedules.due(schedule['next_run_at'], now):
                 continue
-            interval = schedule.get('interval_minutes')
+            interval = schedule.get('interval_seconds')
             cursor.execute('SELECT * FROM devices WHERE id=%s FOR UPDATE', (schedule['device_id'],))
             device = cursor.fetchone()
             service = schedule.get('service') or None
-            invalid = (interval not in SCHEDULE_INTERVALS or not device or device['archived_at'] is not None
+            invalid = (not isinstance(interval, int) or interval < 20 or interval > 31_536_000 or not device or device['archived_at'] is not None
                        or schedule['action'] not in ACTIONS
                        or schedule['environment'] != (device['environment'] if device else None)
                        or (schedule['action'] in SERVICE_ACTIONS and (service not in SERVICES or service not in json.loads(device['services_json'])))
@@ -232,7 +231,7 @@ def enqueue_due_schedules(config):
                 continue
             cursor.execute('SELECT id FROM jobs WHERE device_id=%s AND action=%s AND status IN (%s,%s,%s) LIMIT 1 FOR UPDATE',
                            (device['id'], schedule['action'], 'awaiting_approval', 'queued', 'running'))
-            next_run = datetime.fromisoformat(schedule['next_run_at'].replace('Z', '+00:00')).replace(tzinfo=None) + timedelta(minutes=interval)
+            next_run = datetime.fromisoformat(schedule['next_run_at'].replace('Z', '+00:00')).replace(tzinfo=None) + timedelta(seconds=interval)
             schedule['next_run_at'] = next_run.replace(tzinfo=timezone.utc).isoformat().replace('+00:00', 'Z')
             if cursor.fetchone():
                 continue

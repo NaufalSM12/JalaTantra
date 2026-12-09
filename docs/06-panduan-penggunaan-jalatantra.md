@@ -202,7 +202,8 @@ Untuk Audit, Diagnosis, atau perubahan layanan berulang, buka **Otomasi** lalu p
 
 - perangkat target;
 - aksi dan layanan bila diperlukan;
-- interval 5 menit, 15 menit, 1 jam, 6 jam, atau 1 hari;
+- angka interval sendiri;
+- satuan detik, menit, jam, atau hari;
 - waktu mulai.
 
 Jadwal dapat dijeda, dilanjutkan, atau dihapus dari tabel **Jadwal manual Anda**. Ketika jadwal jatuh tempo, worker membuat pekerjaan biasa sehingga hasil, approval, log, dan verifikasi tetap terlihat di Riwayat pekerjaan. Jadwal perubahan layanan tetap menunggu approval Admin kecuali perangkat telah memiliki auto-approve yang memang diaktifkan sebelumnya.

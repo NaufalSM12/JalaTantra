@@ -30,7 +30,7 @@ INCIDENT_SELECT = ('SELECT i.*,d.name AS device_name,ua.username AS assignee FRO
                    'JOIN devices d ON d.id=i.device_id LEFT JOIN users ua ON ua.id=i.assigned_to ')
 AI_WINDOW_SECONDS = 600
 AI_REQUEST_LIMIT = 30
-SCHEDULE_INTERVALS = (5, 15, 60, 360, 1440)
+SCHEDULE_UNITS = {'seconds': 1, 'minutes': 60, 'hours': 3600, 'days': 86400}
 _ai_requests = {}
 
 
@@ -253,6 +253,16 @@ def schedule_time(value):
     return parsed.astimezone(timezone.utc).replace(tzinfo=None)
 
 
+def schedule_interval(data):
+    value, unit = data.get('interval_value'), data.get('interval_unit')
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1 or unit not in SCHEDULE_UNITS:
+        fail('Interval jadwal tidak valid.')
+    seconds = value * SCHEDULE_UNITS[unit]
+    if seconds < 20 or seconds > 31_536_000:
+        fail('Interval jadwal harus antara 20 detik dan 365 hari.')
+    return value, unit, seconds
+
+
 def public_schedule(row):
     return db.public(row)
 
@@ -357,11 +367,9 @@ def list_automation_schedules():
 @app.post('/api/automation/schedules')
 def create_automation_schedule():
     require_operator()
-    data = payload(('device_id', 'action', 'service', 'interval_minutes', 'start_at'),
-                   ('device_id', 'action', 'interval_minutes', 'start_at'))
-    interval = data['interval_minutes']
-    if isinstance(interval, bool) or not isinstance(interval, int) or interval not in SCHEDULE_INTERVALS:
-        fail('Interval jadwal harus 5, 15, 60, 360, atau 1440 menit.')
+    data = payload(('device_id', 'action', 'service', 'interval_value', 'interval_unit', 'start_at'),
+                   ('device_id', 'action', 'interval_value', 'interval_unit', 'start_at'))
+    interval_value, interval_unit, interval_seconds = schedule_interval(data)
     start_at = schedule_time(data['start_at'])
     with db.connection() as client, client.cursor() as cursor:
         target = device(positive_id(data['device_id']), cursor)
@@ -373,13 +381,13 @@ def create_automation_schedule():
         identifier = state['next_id']
         state['next_id'] += 1
         result = {'id': identifier, 'device_id': target['id'], 'device_name': target['name'], 'environment': target['environment'],
-                  'action': data['action'], 'service': service, 'interval_minutes': interval,
-                  'next_run_at': start_at.replace(tzinfo=timezone.utc).isoformat().replace('+00:00', 'Z'), 'enabled': True,
+                  'action': data['action'], 'service': service, 'interval_value': interval_value, 'interval_unit': interval_unit,
+                  'interval_seconds': interval_seconds, 'next_run_at': start_at.replace(tzinfo=timezone.utc).isoformat().replace('+00:00', 'Z'), 'enabled': True,
                   'created_by': g.user['id'], 'last_job_id': None, 'last_job_status': None, 'last_run_at': None}
         state['items'].append(result)
         schedules.save(cursor, state)
         audit(cursor, 'schedule_created', target['environment'],
-              f'Jadwal manual dibuat: {data["action"]} setiap {interval} menit.', target['id'])
+              f'Jadwal manual dibuat: {data["action"]} setiap {interval_value} {interval_unit}.', target['id'])
     return jsonify(result), 201
 
 
