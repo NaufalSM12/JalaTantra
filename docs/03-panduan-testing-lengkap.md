@@ -77,7 +77,7 @@ dengan mengubah data.
 Jalankan berurutan; catat hasil tiap lapisan pada template laporan §7.
 
 ```bash
-# 1) Unit API + worker + AI + notifikasi + retrieval (harapan: Ran 117 tests, OK)
+# 1) Unit API + worker + AI + notifikasi + retrieval (harapan: angka aktual dari output unittest, OK)
 MSYS_NO_PATHCONV=1 wsl.exe -d Ubuntu -u root -- python3 -B -m unittest discover \
   -s '/mnt/e/AMJ-Network infrastruktur automation/tests' -p 'test_jalatantra_*.py'
 
@@ -85,11 +85,11 @@ MSYS_NO_PATHCONV=1 wsl.exe -d Ubuntu -u root -- python3 -B -m unittest discover 
 MSYS_NO_PATHCONV=1 wsl.exe -d Ubuntu -u root -- python3 -B -m unittest discover \
   -s '/mnt/e/AMJ-Network infrastruktur automation/tests' -p 'test_collector.py'
 
-# 3) Dashboard & monitoring lokal (harapan: monitoring checks passed)
+# 3) Dashboard & monitoring pada host yang diuji (jalankan hanya setelah collector aktif)
 MSYS_NO_PATHCONV=1 wsl.exe -d Ubuntu -u root -- bash -c \
   'cd "/mnt/e/AMJ-Network infrastruktur automation" && python3 tools/build_dashboards.py --check && python3 tools/check_local.py'
 
-# 4) Integrasi live (di host aplikasi; harapan: 16 kelompok passed)
+# 4) Integrasi live (di host aplikasi; jumlah kelompok mengikuti output skrip)
 printf '%s' '{"username":"admin","password":"<kata sandi admin>"}' | python3 tools/check_jalatantra.py
 
 # 5) Browser E2E (di Windows; harapan: 11 kelompok tests, errors: []  ·  pakai base_url IP WSL bila localhost terputus)
@@ -153,7 +153,7 @@ EOF
 
 | Uji | Harapan |
 |---|---|
-| Viewer: buka semua halaman | Data terlihat; tombol tambah/edit/arsip/periksa/rencana tidak ada atau nonaktif |
+| Viewer: buka empat halaman yang diizinkan | Ringkasan, Perangkat, Topologi, dan Insiden terlihat; Otomasi, Aktivitas, dan Pengguna disembunyikan serta direct navigation kembali ke Ringkasan |
 | Viewer: paksa POST via curl (§6) | 403 |
 | Operator: buat perangkat, periksa, buat insiden, ajukan otomasi | Semua berhasil |
 | Operator: buka pekerjaan menunggu persetujuan | Tidak ada tombol setujui; teks "Menunggu persetujuan administrator" |
@@ -428,8 +428,8 @@ Tanggal / penguji / lingkungan (lokal WSL | server <alamat>):
 1. Unit API+worker:            [Lulus/Gagal]  hasil: Ran __ tests, __
 2. Regresi collector:          [Lulus/Gagal]  hasil: Ran __ tests, __
 3. Dashboard & monitoring:     [Lulus/Gagal]  catatan:
-4. Integrasi live (10 kel.):   [Lulus/Gagal]  kelompok gagal:
-5. Browser E2E (7 kel.):       [Lulus/Gagal]  errors: __  screenshot:
+4. Integrasi live (jumlah dari output skrip): [Lulus/Gagal]  kelompok gagal:
+5. Browser E2E (jumlah dari output skrip):    [Lulus/Gagal]  errors: __  screenshot:
 6. Manual login/sesi/peran:    [Lulus/Gagal]  catatan:
 7. Manual inventaris/topologi: [Lulus/Gagal]  catatan:
 8. Manual pemeriksaan/metrik:  [Lulus/Gagal]  catatan:

@@ -53,7 +53,7 @@ apa hasilnya.
 |---|---|---|
 | Administrator | Kendali penuh dan persetujuan perubahan | Semua hak operator + menyetujui pekerjaan, membatalkan pekerjaan siapa pun |
 | Operator | Mencatat aset, memeriksa layanan, menangani insiden, mengajukan otomasi | Baca + tulis inventaris/insiden/pekerjaan; membatalkan pekerjaan sendiri; tidak dapat menyetujui |
-| Viewer | Visibilitas tanpa risiko perubahan | Baca saja seluruh halaman |
+| Viewer | Visibilitas tanpa risiko perubahan | Ringkasan, Perangkat, Topologi, dan Insiden; tanpa Otomasi, Aktivitas, atau Pengguna |
 
 Autentikasi memakai akun lokal dengan kata sandi hash scrypt; sesi cookie HttpOnly
 SameSite=Strict berbatas 8 jam; pembatasan percobaan login (5 kegagalan / 15 menit
@@ -268,9 +268,9 @@ Prometheus (selector inventaris) → UI.
 
 Rilis dianggap layak bila seluruh lapisan berikut lulus pada lingkungan target:
 
-1. 117 uji unit API, worker, AI, retrieval lokal, akun, import kandidat, dan notifikasi lulus.
-2. 14 uji regresi collector demo lulus; pemeriksaan dashboard dan monitoring lokal lulus.
-3. 16 kelompok uji integrasi live lulus (otorisasi, akun, import kandidat, CSRF/origin,
+1. Seluruh uji unit API, worker, AI, retrieval lokal, akun, import kandidat, dan notifikasi lulus; angka aktual berasal dari output `unittest` pada commit yang diuji.
+2. 14 uji regresi collector demo lulus; pemeriksaan dashboard dan monitoring lokal lulus pada host yang memiliki collector aktif.
+3. Seluruh kelompok uji integrasi live yang dilaporkan oleh `tools/check_jalatantra.py` lulus (otorisasi, akun, import kandidat, CSRF/origin,
    siklus insiden, persetujuan, eksekusi, pembatalan, cakupan alamat, audit, dan sesi).
 4. Uji browser end-to-end desktop+mobile lulus tanpa error konsol/jaringan:
    login → inventaris → pemeriksaan → edit → otomasi → persetujuan → eksekusi →

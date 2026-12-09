@@ -218,6 +218,17 @@ class APITests(unittest.TestCase):
             self.assert_error(self.write(path, method=method), 403)
         self.connection.assert_not_called()
 
+    def test_device_detail_is_scoped_to_requested_environment(self):
+        self.extra_one['SELECT * FROM devices WHERE id=%s'] = target()
+        self.assertEqual(self.client.get('/api/devices/1?environment=demo').status_code, 200)
+        self.assert_error(self.client.get('/api/devices/1?environment=real'), 404)
+
+    def test_job_detail_is_scoped_to_requested_environment(self):
+        demo_job = job_for(target())
+        self.one.side_effect = lambda sql, params=(): demo_job if 'WHERE j.id=%s' in sql and params == (12, 'demo') else None if 'WHERE j.id=%s' in sql else self.lookup(sql, params)
+        self.assertEqual(self.client.get('/api/jobs/12?environment=demo').status_code, 200)
+        self.assert_error(self.client.get('/api/jobs/12?environment=real'), 404)
+
     def test_operator_cannot_approve(self):
         self.assert_error(self.write('/api/jobs/12/approve', {'confirmation': 'edge-gw01'}), 403)
         self.connection.assert_not_called()

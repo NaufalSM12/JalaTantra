@@ -645,7 +645,7 @@
     state.modal.id = id;
     $('#dialog-body').append(loading());
     try {
-      const device = await api(`/api/devices/${apiId(id)}`);
+      const device = await api(`/api/devices/${apiId(id)}?${query({ environment: state.environment })}`);
       if (!modalCurrent(version)) return;
       state.modal.device = device;
       text('#dialog-title', device.name);
@@ -657,7 +657,7 @@
       const metrics = el('div', { id: 'device-metrics' }, loading());
       const parentLabel = el('span', {}, device.parent_id === null || device.parent_id === undefined ? 'Tanpa perangkat induk' : `Perangkat #${device.parent_id}`);
       $('#dialog-body').replaceChildren(el('div', { class: 'device-detail-intro' }, el('span', { class: 'large-device-glyph' }, icon(device.kind)), el('div', {}, el('strong', { class: 'detail-address mono' }, device.address), el('small', { class: 'muted' }, `${labels[device.kind] || device.kind} · ${device.site || 'Tanpa lokasi'}`))), status, controls, ...(autoApproveNote ? [autoApproveNote] : []), el('div', { class: 'scope-explanation' }, icon('shield'), el('div', {}, el('strong', {}, device.managed ? 'Target terkelola' : 'Tercatat dalam inventaris'), el('p', {}, scopeReason(device)))), el('dl', { class: 'detail-list' }, ...detailPair('Lokasi', device.site || 'Tanpa lokasi'), ...detailPair('Perangkat induk', parentLabel), ...detailPair('Port exporter', device.exporter_port || 'Tidak ditetapkan'), ...detailPair('Diperbarui', date(device.updated_at, true))), el('div', { class: 'detail-section' }, el('h3', {}, 'Layanan yang dipantau'), el('div', { class: 'service-tags' }, (device.services || []).length ? device.services.map(key => el('span', { class: 'service-tag' }, serviceLabel(key))) : el('span', { class: 'muted' }, 'Belum ada layanan'))), ...(device.notes ? [el('div', { class: 'detail-section' }, el('h3', {}, 'Catatan perangkat'), el('p', { class: 'preserve-lines' }, device.notes))] : []), el('div', { class: 'detail-section' }, el('h3', {}, 'Metrik perangkat'), metrics), el('div', { class: 'detail-section' }, el('div', { class: 'section-heading' }, el('h3', {}, 'Riwayat pemeriksaan'), button('Muat ulang', 'refresh', () => loadDeviceChecks(device, version), 'text')), checks), ...(canWrite() ? [button('Buat insiden perangkat', 'incident', () => createIncident(device.id), 'secondary')] : []));
-      if (device.parent_id !== null && device.parent_id !== undefined) api(`/api/devices/${apiId(device.parent_id)}`).then(parent => { if (modalCurrent(version)) parentLabel.replaceChildren(el('button', { class: 'name-link', type: 'button', onclick: () => openDevice(parent.id) }, parent.name)); }).catch(() => { if (modalCurrent(version)) parentLabel.textContent += ' · tidak tersedia'; });
+      if (device.parent_id !== null && device.parent_id !== undefined) api(`/api/devices/${apiId(device.parent_id)}?${query({ environment: device.environment })}`).then(parent => { if (modalCurrent(version)) parentLabel.replaceChildren(el('button', { class: 'name-link', type: 'button', onclick: () => openDevice(parent.id) }, parent.name)); }).catch(() => { if (modalCurrent(version)) parentLabel.textContent += ' · tidak tersedia'; });
       loadDeviceChecks(device, version);
       loadDeviceMetrics(device, version);
     } catch (error) { modalError(error, version, () => openDevice(id)); }
@@ -700,7 +700,7 @@
       if (!state.user || version !== state.sessionVersion) { state.watchedJobs.delete(key); return; }
       if (document.hidden) { state.watchedJobs.set(key, setTimeout(poll, 4000)); return; }
       try {
-        const current = await api(`/api/jobs/${apiId(job.id)}`);
+        const current = await api(`/api/jobs/${apiId(job.id)}?${query({ environment: job.environment })}`);
         if (version !== state.sessionVersion) return;
         if (terminal.has(current.status)) {
           state.watchedJobs.delete(key);
@@ -708,7 +708,7 @@
           if (state.modal?.type === 'device' && String(state.modal.id) === String(device.id)) {
             loadDeviceChecks(device, state.modalVersion);
             const modalVersion = state.modalVersion;
-            api(`/api/devices/${apiId(device.id)}`).then(updated => { if (modalCurrent(modalVersion)) $('#device-live-status').replaceChildren(badge(updated.status), scopeBadge(updated.environment)); }).catch(error => toast(error.message, 'error'));
+            api(`/api/devices/${apiId(device.id)}?${query({ environment: device.environment })}`).then(updated => { if (modalCurrent(modalVersion)) $('#device-live-status').replaceChildren(badge(updated.status), scopeBadge(updated.environment)); }).catch(error => toast(error.message, 'error'));
           }
           if (state.environment === device.environment) loadPage();
           return;
@@ -972,7 +972,7 @@
     state.modal.id = id;
     $('#dialog-body').replaceChildren(loading());
     try {
-      const job = await api(`/api/jobs/${apiId(id)}`);
+      const job = await api(`/api/jobs/${apiId(id)}?${query({ environment: state.environment })}`);
       if (!modalCurrent(version)) return;
       const status = el('div', { id: 'job-live-status', class: 'detail-status' });
       const actions = el('div', { id: 'job-live-actions', class: 'detail-actions' });
@@ -1011,7 +1011,7 @@
     if (!modalCurrent(version)) return;
     if (document.hidden) { state.detailTimer = setTimeout(() => refreshJob(id, version), 4000); return; }
     try {
-      const job = await api(`/api/jobs/${apiId(id)}`);
+      const job = await api(`/api/jobs/${apiId(id)}?${query({ environment: state.environment })}`);
       if (!modalCurrent(version)) return;
       renderJobDetail(job);
       if (!terminal.has(job.status)) state.detailTimer = setTimeout(() => refreshJob(id, version), 2500);
@@ -1024,7 +1024,7 @@
   async function approveJob(job) {
     if (!canApprove() || job.status !== 'awaiting_approval') return;
     try {
-      const device = await api(`/api/devices/${apiId(job.device_id)}`);
+      const device = await api(`/api/devices/${apiId(job.device_id)}?${query({ environment: job.environment })}`);
       confirmAction({ title: 'Setujui perubahan layanan?', environment: job.environment, description: `${actionLabel(job.action)} · ${serviceLabel(job.service)} · ${device.name} (${device.address}).`, caution: 'Restart dapat memutus koneksi aktif. Memastikan layanan aktif dapat memulai proses yang sedang berhenti. Persetujuan akan memasukkan pekerjaan ke antrean eksekusi; tindakan yang berjalan tidak dapat dibatalkan di sini.', exact: device.name, label: 'Setujui & antrekan', submit: async ({ confirmation }) => {
         await api(`/api/jobs/${apiId(job.id)}/approve`, { method: 'POST', body: { confirmation } });
         toast('Persetujuan dicatat. Periksa status eksekusi dari worker.');
@@ -1052,7 +1052,8 @@
       current = await api('/api/ai/settings');
     } catch (error) { modalError(error, version, aiSettings); return; }
     if (!modalCurrent(version)) return;
-    const enabled = el('input', { type: 'checkbox', role: 'switch', checked: current.enabled });
+    const enabled = el('input', { type: 'checkbox', role: 'switch', checked: current.enabled, 'aria-checked': String(current.enabled) });
+    enabled.addEventListener('change', event => event.target.setAttribute('aria-checked', String(event.target.checked)));
     const providerInfo = el('div', { class: 'ai-provider-note' }, icon('info'),
       el('span', {}, 'Penyedia yang kompatibel: OpenAI, DeepSeek, Qwen, GLM, OpenRouter, vLLM/Ollama lokal, dan layanan lain dengan endpoint Chat Completions. Contoh OpenRouter: Base URL https://openrouter.ai/api/v1, Model ID berakhiran :free untuk model gratis.'));
     const baseUrl = el('input', { value: current.base_url, maxlength: 300, placeholder: 'https://api.example.com/v1', spellcheck: 'false', autocomplete: 'off' });

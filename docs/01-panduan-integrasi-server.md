@@ -131,8 +131,8 @@ project_dns_server_ip: 127.0.0.1
 project_timezone: Asia/Jakarta
 
 mariadb_bind_address: 127.0.0.1
-mariadb_database_name: jalatantra_ops
-mariadb_app_user: jalatantra_ops
+mariadb_database_name: jalatantra
+mariadb_app_user: jalatantra
 
 bind9_listen_ipv4:
   - 127.0.0.1
@@ -381,7 +381,7 @@ sudo python3 tools/check_jalatantra.py < /run/jalatantra-test-creds.json
 sudo rm -f /run/jalatantra-test-creds.json
 ```
 
-Harapan: 16 kelompok integrasi lulus. Uji ini memverifikasi akun admin/operator/viewer,
+Harapan: seluruh skenario yang tercetak oleh skrip integrasi lulus. Jumlah kelompok dapat berubah saat skenario bertambah; jadikan output skrip sebagai sumber kebenaran. Uji ini memverifikasi akun admin/operator/viewer,
 kandidat IP tanpa kontak jaringan, fallback fakta lokal, approval, dan audit baca-saja
 pada localhost. Uji tidak mengaktifkan ulang SSH yang mati.
 
@@ -574,7 +574,7 @@ Buat backup sebelum pembaruan besar:
 
 ```bash
 sudo install -d -o root -g root -m 0700 /root/jalatantra-backups
-sudo mariadb-dump -u root -p --databases jalatantra jalatantra_ops \
+sudo mariadb-dump -u root -p --databases jalatantra \
   | gzip -9 > /root/jalatantra-backups/jalatantra-$(date -u +%Y%m%dT%H%M%SZ).sql.gz
 sudo tar -czf /root/jalatantra-backups/jalatantra-config-$(date -u +%Y%m%dT%H%M%SZ).tgz \
   /etc/jalatantra /etc/jalatantra-deploy

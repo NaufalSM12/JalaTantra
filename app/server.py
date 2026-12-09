@@ -450,7 +450,11 @@ def list_devices():
 
 @app.get('/api/devices/<int:identifier>')
 def get_device(identifier):
-    return jsonify(public_device(device(identifier)))
+    env = environment(required=True)
+    target = device(identifier)
+    if target['environment'] != env:
+        fail('Perangkat tidak ditemukan pada lingkungan ini.', 404)
+    return jsonify(public_device(target))
 
 
 @app.post('/api/devices')
@@ -642,8 +646,12 @@ def list_jobs():
 
 @app.get('/api/jobs/<int:identifier>')
 def get_job(identifier):
+    env = environment(required=True)
     positive_id(identifier, 'ID pekerjaan')
-    return jsonify(public_job(identifier))
+    result = db.one(JOB_SELECT + 'WHERE j.id=%s AND j.environment=%s', (identifier, env))
+    if not result:
+        fail('Pekerjaan tidak ditemukan pada lingkungan ini.', 404)
+    return jsonify(db.public(result))
 
 
 @app.post('/api/jobs')

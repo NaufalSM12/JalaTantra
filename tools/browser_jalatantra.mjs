@@ -68,6 +68,27 @@ async function navigate(page, title) {
   await evaluate(`document.querySelector('#main-nav [data-page=${page}]').click()`);
   await wait(`document.querySelector('#page-title').textContent === ${JSON.stringify(title)} && !document.querySelector('#page-content .loading-state') && document.querySelector('#page-content').children.length > 0`, title);
 }
+async function login(credentialsForRole) {
+  await input('#username', credentialsForRole.username);
+  await input('#password', credentialsForRole.password);
+  await evaluate('document.querySelector("#login-submit").click()');
+  await wait('!document.querySelector("#app-shell").hidden && !!document.querySelector("#page-content .card")', 'authenticated ' + credentialsForRole.role);
+}
+async function logout() {
+  await evaluate('document.querySelector("#profile-toggle").click(); document.querySelector("#logout").click()');
+  await confirm();
+  await wait('!document.querySelector("#login-screen").hidden', 'logout');
+}
+async function assertRoleScope(role) {
+  if (role === 'viewer') {
+    await wait('document.querySelector("[data-page=automation]").hidden && document.querySelector("[data-page=activity]").hidden && document.querySelector("#nav-users").hidden', 'viewer navigation scope');
+    await evaluate('location.hash = "#automation"');
+    await wait('location.hash === "#overview"', 'viewer automation redirect');
+  } else if (role === 'operator') {
+    await wait('!document.querySelector("[data-page=automation]").hidden && !document.querySelector("[data-page=activity]").hidden && document.querySelector("#nav-users").hidden', 'operator navigation scope');
+  }
+  tests.push(role + ' navigation scope');
+}
 async function confirm() {
   await wait('document.querySelector("#confirm-dialog").open', 'confirmation');
   await evaluate('document.querySelector("#confirm-submit").click()');
@@ -114,9 +135,7 @@ try {
     catch (error) { if (attempt === 2) throw error; await pause(1000); }
   }
   await capture('login-desktop');
-  await input('#username', credentials.username); await input('#password', credentials.password);
-  await evaluate('document.querySelector("#login-submit").click()');
-  await wait('!document.querySelector("#app-shell").hidden && !!document.querySelector("#page-content .card")', 'authenticated overview');
+  await login({ ...credentials, role: 'admin' });
   await capture('overview-desktop');
   if (await evaluate('/kelompok|dosen|kuliah|praktikum|batasan software/i.test(document.body.innerText)')) throw new Error('Non-product wording found');
   await evaluate('document.querySelector("#assistant-toggle").click()');
@@ -126,6 +145,15 @@ try {
   await navigate('users', 'Pengguna');
   await wait('document.querySelector("#page-content").textContent.includes("Akun pengguna")', 'user management page');
   tests.push('admin user management page');
+  const roleCredentials = credentials.roles || {};
+  for (const role of ['operator', 'viewer']) {
+    if (!roleCredentials[role]) continue;
+    await logout();
+    await login({ ...roleCredentials[role], role });
+    await assertRoleScope(role);
+  }
+  await logout();
+  await login({ ...credentials, role: 'admin' });
   await navigate('topology', 'Topologi jaringan');
   await capture('topology-desktop');
   tests.push('inventory topology');
@@ -272,7 +300,7 @@ try {
         for (const job of jobs.items.filter(item => String(item.device_id) === String(${JSON.stringify('__DEVICE_ID__')})).filter(item => ['awaiting_approval','queued'].includes(item.status))) {
           await fetch('/api/jobs/' + job.id + '/cancel', {method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json','X-CSRF-Token':session.csrf_token}, body:'{}'});
         }
-        await fetch('/api/devices/' + ${JSON.stringify('__DEVICE_ID__')}, {method:'DELETE', credentials:'same-origin', headers:{'Content-Type':'application/json','X-CSRF-Token':session.csrf_token}, body:'{}'});
+        await fetch('/api/devices/' + ${JSON.stringify('__DEVICE_ID__')} + '?environment=demo', {method:'DELETE', credentials:'same-origin', headers:{'Content-Type':'application/json','X-CSRF-Token':session.csrf_token}, body:'{}'});
       })()`.replaceAll('__DEVICE_ID__', String(createdDeviceId)));
     } catch {}
   }
