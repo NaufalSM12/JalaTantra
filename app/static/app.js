@@ -454,7 +454,7 @@
     text('#filter-count', `${jobs.length} pekerjaan`);
     const automation = state.data.automation || {};
     const worker = automation.worker || {};
-    const actions = (state.catalog?.actions || []).filter(action => action.id !== 'collect_evidence');
+    const actions = (state.catalog?.actions || []).filter(action => ['audit', 'diagnose'].includes(action.id));
     const interval = automation.check_interval_seconds || 60;
     const nextSweep = worker.last_sweep ? new Date(new Date(worker.last_sweep).getTime() + interval * 1000) : null;
     const status = panel('Operasi otomatis', 'Pemeriksaan layanan berjalan otomatis; Audit dan Diagnosis dijalankan manual agar hasilnya dapat ditinjau.', el('div', { class: 'mini-stats' }, el('div', {}, el('small', {}, 'Interval pemeriksaan'), el('strong', {}, `${interval} detik`), el('small', {}, 'Pemeriksaan layanan terdaftar')), el('div', {}, el('small', {}, 'Sweep terakhir'), el('strong', {}, worker.last_sweep ? date(worker.last_sweep, true) : 'Belum tersedia'), el('small', {}, worker.last_sweep ? age(worker.last_sweep) : 'Worker belum melaporkan')), el('div', {}, el('small', {}, 'Sweep berikutnya'), el('strong', {}, nextSweep && worker.healthy ? date(nextSweep, true) : 'Menunggu worker'), el('small', {}, worker.healthy ? 'Worker aktif' : 'Worker belum sehat')), el('div', {}, el('small', {}, 'Pemeriksaan worker'), el('strong', {}, number(worker.checks_total || 0)), el('small', {}, `${number(worker.check_failures || 0)} kegagalan terdeteksi`))));
@@ -947,7 +947,7 @@
       const [devices, catalog] = await Promise.all([api(`/api/devices?${query({ environment })}`).then(items), state.catalog ? Promise.resolve(state.catalog) : api('/api/catalog')]);
       if (!modalCurrent(version)) return;
       state.catalog = catalog;
-      const actions = (catalog.actions || []).filter(item => item.id !== 'collect_evidence');
+      const actions = (catalog.actions || []).filter(item => ['audit', 'diagnose'].includes(item.id));
       const device = selectControl([['', 'Pilih target perangkat'], ...devices.map(item => [item.id, `${item.name} · ${item.address}`])], '', { required: true });
       const action = selectControl(actions.map(item => [item.id, item.id === 'diagnose' ? 'Diagnosis perangkat' : item.label]), 'audit', { required: true });
       const service = selectControl([], '');
@@ -993,7 +993,7 @@
       const [devices, catalog] = await Promise.all([api(`/api/devices?${query({ environment })}`).then(items), state.catalog ? Promise.resolve(state.catalog) : api('/api/catalog')]);
       if (!modalCurrent(version)) return;
       state.catalog = catalog;
-      const actions = (catalog.actions || []).filter(item => item.id !== 'collect_evidence');
+      const actions = (catalog.actions || []).filter(item => ['audit', 'diagnose'].includes(item.id));
       if (!devices.length || !actions.length) { $('#dialog-body').replaceChildren(empty('Target otomasi belum tersedia', 'Tambahkan perangkat terkelola sebelum membuat rencana otomasi.')); return; }
       const device = selectControl([['', 'Pilih target perangkat'], ...devices.map(item => [item.id, `${item.name} · ${item.address}${environment === 'real' && !item.managed ? ' · inventaris saja' : ''}`])], deviceId || '', { required: true });
       const action = selectControl(actions.map(item => [item.id, item.id === 'diagnose' ? 'Diagnosis perangkat' : item.label]), actions.some(item => item.id === actionId) ? actionId : actions[0].id, { required: true });

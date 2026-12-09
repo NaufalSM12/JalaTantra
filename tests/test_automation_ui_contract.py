@@ -15,6 +15,8 @@ class AutomationUiContractTests(unittest.TestCase):
         self.assertIn("['hours', 'Jam']", script)
         self.assertIn("['days', 'Hari']", script)
         self.assertIn("'Mulai pada'", script)
+        self.assertIn("['audit', 'diagnose'].includes(action.id)", script)
+        self.assertNotIn("button('Jadwalkan tindakan'", script)
 
 
 if __name__ == '__main__':
