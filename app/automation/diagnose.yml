@@ -18,9 +18,15 @@
       changed_when: false
       failed_when: false
       register: diagnose_journal
-    - name: Read disk usage
+    - name: Read failed systemd units
       ansible.builtin.command:
-        argv: [/usr/bin/df, -h, /]
+        argv: [/usr/bin/systemctl, --failed, --no-legend]
+      changed_when: false
+      failed_when: false
+      register: diagnose_failed_units
+    - name: Read disk capacity and inode usage
+      ansible.builtin.command:
+        argv: [/usr/bin/df, -h, -i, /]
       changed_when: false
       failed_when: false
       register: diagnose_disk
@@ -30,3 +36,15 @@
       changed_when: false
       failed_when: false
       register: diagnose_memory
+    - name: Read system uptime
+      ansible.builtin.command:
+        argv: [/usr/bin/uptime]
+      changed_when: false
+      failed_when: false
+      register: diagnose_uptime
+    - name: Read listening TCP sockets
+      ansible.builtin.command:
+        argv: [/usr/bin/ss, -ltn]
+      changed_when: false
+      failed_when: false
+      register: diagnose_listeners

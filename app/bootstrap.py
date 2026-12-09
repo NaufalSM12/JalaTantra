@@ -22,8 +22,8 @@ def seed(cursor, initial_password):
     changes = 0
     cursor.execute("SELECT id FROM users WHERE role='admin' LIMIT 1")
     if not cursor.fetchone():
-        if len(initial_password) < 12:
-            raise ValueError('Password awal administrator minimal 12 karakter.')
+        if len(initial_password) < 8:
+            raise ValueError('Password awal administrator minimal 8 karakter.')
         cursor.execute("INSERT INTO users(username,password_hash,role) VALUES('admin',%s,'admin')", (generate_password_hash(initial_password, method='scrypt'),))
         changes += 1
     cursor.execute("SELECT id FROM devices WHERE environment='demo' LIMIT 1")

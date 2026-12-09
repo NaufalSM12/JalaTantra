@@ -44,7 +44,7 @@
     info: 'Informasi', critical: 'Kritis', awaiting_approval: 'Menunggu persetujuan',
     queued: 'Antrean', running: 'Berjalan', succeeded: 'Berhasil', failed: 'Gagal', cancelled: 'Dibatalkan',
     admin: 'Administrator', operator: 'Operator', viewer: 'Viewer',
-    audit: 'Audit layanan', collect_evidence: 'Kumpulkan bukti sistem', diagnose: 'Diagnosis layanan', ensure_service: 'Pastikan layanan aktif', restart_service: 'Restart layanan', reload_service: 'Muat ulang layanan',
+    audit: 'Audit perangkat', collect_evidence: 'Kumpulkan bukti sistem', diagnose: 'Diagnosis perangkat', ensure_service: 'Pastikan layanan aktif', restart_service: 'Restart layanan', reload_service: 'Muat ulang layanan',
     check: 'Pemeriksaan layanan', server: 'Server', router: 'Router', switch: 'Switch', storage: 'Storage'
   };
   const pageMeta = {
@@ -299,7 +299,8 @@
       } else if (page === 'incidents') {
         data = { incidents: items(await api(`/api/incidents?${query({ environment, status: state.filters.incidentStatus })}`)) };
       } else if (page === 'automation') {
-        data = { jobs: items(await api(`/api/jobs?${q}`)) };
+        const [jobs, automation] = await Promise.all([api(`/api/jobs?${q}`).then(items), api(`/api/automation/status?${q}`)]);
+        data = { jobs, automation };
         if (!state.catalog) state.catalog = await api('/api/catalog');
       } else if (page === 'users') {
         data = { users: items(await api('/api/users')) };
@@ -450,10 +451,22 @@
   function renderAutomation() {
     const jobs = state.data.jobs.filter(job => !state.filters.jobStatus || job.status === state.filters.jobStatus);
     text('#filter-count', `${jobs.length} pekerjaan`);
-    const actions = state.catalog?.actions || [];
-    const catalog = el('div', { class: 'automation-catalog' }, actions.map(action => el('section', { class: 'card automation-card' }, el('span', { class: 'catalog-icon' }, icon(action.id === 'audit' ? 'search' : action.id === 'diagnose' ? 'stethoscope' : action.id === 'collect_evidence' ? 'book' : ['restart_service', 'reload_service'].includes(action.id) ? 'refresh' : 'shield')), el('span', { class: 'catalog-label' }, action.requires_approval ? 'PERSETUJUAN ADMIN' : 'PEMERIKSAAN'), el('h2', {}, action.label), el('p', {}, action.description), el('div', { class: 'catalog-footer' }, el('span', {}, icon(action.requires_approval ? 'shield' : 'book'), action.requires_approval ? 'Perubahan layanan' : 'Audit terkontrol'), button('Buat rencana', 'arrow', () => planAutomation(action.id), 'text', { disabled: !canWrite(), title: !canWrite() ? 'Akses baca saja' : action.label })))));
+    const automation = state.data.automation || {};
+    const worker = automation.worker || {};
+    const actions = (state.catalog?.actions || []).filter(action => action.id !== 'collect_evidence');
+    const interval = automation.check_interval_seconds || 60;
+    const nextSweep = worker.last_sweep ? new Date(new Date(worker.last_sweep).getTime() + interval * 1000) : null;
+    const status = panel('Operasi otomatis', 'Pemeriksaan layanan berjalan otomatis; Audit dan Diagnosis dijalankan manual agar hasilnya dapat ditinjau.', el('div', { class: 'mini-stats' }, el('div', {}, el('small', {}, 'Interval pemeriksaan'), el('strong', {}, `${interval} detik`), el('small', {}, 'Pemeriksaan layanan terdaftar')), el('div', {}, el('small', {}, 'Sweep terakhir'), el('strong', {}, worker.last_sweep ? date(worker.last_sweep, true) : 'Belum tersedia'), el('small', {}, worker.last_sweep ? age(worker.last_sweep) : 'Worker belum melaporkan')), el('div', {}, el('small', {}, 'Sweep berikutnya'), el('strong', {}, nextSweep && worker.healthy ? date(nextSweep, true) : 'Menunggu worker'), el('small', {}, worker.healthy ? 'Worker aktif' : 'Worker belum sehat')), el('div', {}, el('small', {}, 'Pemeriksaan worker'), el('strong', {}, number(worker.checks_total || 0)), el('small', {}, `${number(worker.check_failures || 0)} kegagalan terdeteksi`))));
+    const catalog = el('div', { class: 'automation-catalog' }, actions.map(action => {
+      const diagnosis = action.id === 'diagnose';
+      const description = diagnosis ? 'Baca status layanan, log terakhir, unit gagal, disk, memori, uptime, dan listener. Hasil dapat dilampirkan ke insiden.' : action.description;
+      const resultHint = action.id === 'audit' ? 'Manual · hasil di Riwayat pekerjaan dan detail perangkat.' : diagnosis ? 'Manual · hasil di Riwayat pekerjaan, perangkat, dan insiden.' : action.requires_approval ? 'Manual · perubahan butuh persetujuan admin atau auto-approve.' : 'Manual · hasil di Riwayat pekerjaan.';
+      return el('section', { class: 'card automation-card' }, el('span', { class: 'catalog-icon' }, icon(action.id === 'audit' ? 'search' : diagnosis ? 'stethoscope' : ['restart_service', 'reload_service'].includes(action.id) ? 'refresh' : 'shield')), el('span', { class: 'catalog-label' }, action.requires_approval ? 'PERSETUJUAN ADMIN' : 'PEMERIKSAAN MANUAL'), el('h2', {}, diagnosis ? 'Diagnosis perangkat' : action.label), el('p', {}, description), el('div', { class: 'catalog-footer' }, el('span', {}, icon(action.requires_approval ? 'shield' : 'book'), resultHint), button('Buat rencana', 'arrow', () => planAutomation(action.id), 'text', { disabled: !canWrite(), title: !canWrite() ? 'Akses baca saja' : action.label })));
+    }));
     const content = jobs.length ? table(['Pekerjaan / aksi', 'Perangkat', 'Status', 'Diajukan oleh', 'Dibuat', ''], jobs.map(job => el('tr', {}, el('td', {}, el('button', { class: 'name-link', type: 'button', onclick: () => openJob(job.id), 'data-focus-key': `job-${job.id}` }, actionLabel(job.action)), el('small', { class: 'cell-sub mono' }, `#${job.id}${job.service ? ` · ${serviceLabel(job.service)}` : ''}`)), el('td', {}, job.device_name || 'Perangkat tidak tersedia', el('small', { class: 'cell-sub' }, job.environment === 'demo' ? 'Demo · simulasi' : 'Real · aktual')), el('td', {}, badge(job.status)), el('td', {}, job.requester || actorName(job.requested_by)), el('td', {}, date(job.created_at)), el('td', {}, button('', 'arrow', () => openJob(job.id), 'ghost', { 'aria-label': `Detail pekerjaan ${job.id}` }))))) : empty('Belum ada pekerjaan yang cocok', 'Gunakan katalog untuk membuat rencana, atau pilih status lain.');
-    return el('div', { class: 'page-stack' }, catalog, el('div', { class: 'workflow-strip' }, ...[['01', 'Rencanakan', 'Pilih perangkat & aksi'], ['02', 'Tinjau & setujui', 'Perubahan oleh admin'], ['03', 'Eksekusi', 'Diproses worker'], ['04', 'Telusuri', 'Log & hasil aktual']].map(([step, title, subtitle]) => el('div', {}, el('span', { class: 'step-number' }, step), el('div', {}, el('strong', {}, title), el('small', {}, subtitle))))), panel('Riwayat pekerjaan', 'Tidak ada eksekusi tanpa permintaan yang tercatat', content));
+    const latest = automation.recent_jobs || [];
+    const latestContent = latest.length ? el('div', { class: 'compact-list' }, latest.map(job => el('button', { type: 'button', class: 'compact-item', onclick: () => openJob(job.id) }, el('span', { class: 'action-icon' }, icon(job.status === 'failed' ? 'incident' : 'terminal')), el('span', { class: 'compact-copy' }, el('strong', {}, `${job.action === 'diagnose' ? 'Diagnosis perangkat' : actionLabel(job.action)} · ${job.device_name || 'Perangkat'}`), el('small', {}, job.status === 'failed' ? 'Gagal — buka log untuk alasan dan pemulihan.' : job.status === 'succeeded' ? 'Berhasil — buka hasil verifikasi.' : `${labels[job.status] || job.status} · ${age(job.created_at)}`)), badge(job.status)))) : empty('Belum ada hasil otomasi', 'Buat Audit atau Diagnosis perangkat untuk melihat hasil pertama.');
+    return el('div', { class: 'page-stack' }, status, panel('Hasil otomasi terakhir', 'Buka hasil untuk melihat log, bukti, dan kondisi layanan sesudah tindakan.', latestContent), catalog, el('div', { class: 'workflow-strip' }, ...[['01', 'Pilih tindakan', 'Audit atau diagnosis untuk membaca kondisi'], ['02', 'Buat rencana', 'Pilih target dan layanan bila diperlukan'], ['03', 'Setujui perubahan', 'Hanya perubahan layanan membutuhkan admin'], ['04', 'Buka hasil', 'Log, verifikasi, dan lampiran insiden']].map(([step, title, subtitle]) => el('div', {}, el('span', { class: 'step-number' }, step), el('div', {}, el('strong', {}, title), el('small', {}, subtitle))))), panel('Riwayat pekerjaan', 'Setiap aksi manual tersimpan beserta target, pelaku, log, dan hasil verifikasi.', content));
   }
   function actorName(value) { return typeof value === 'object' && value ? value.username || value.name || String(value.id || '—') : String(value ?? '—'); }
   function detailText(value) { return typeof value === 'object' && value !== null ? JSON.stringify(value, null, 2) : String(value ?? ''); }
@@ -485,11 +498,11 @@
     const username = el('input', { value: user?.username || '', required: true, maxlength: 80, autocomplete: 'off', disabled: Boolean(user), placeholder: 'nama.pengguna' });
     const role = selectControl(['admin', 'operator', 'viewer'].map(key => [key, labels[key]]), user?.role || 'viewer');
     const enabled = el('input', { type: 'checkbox', checked: user ? !user.disabled : true });
-    const password = user ? null : el('input', { type: 'password', required: true, minlength: 12, autocomplete: 'new-password' });
-    const repeat = user ? null : el('input', { type: 'password', required: true, minlength: 12, autocomplete: 'new-password' });
+    const password = user ? null : el('input', { type: 'password', required: true, minlength: 8, autocomplete: 'new-password' });
+    const repeat = user ? null : el('input', { type: 'password', required: true, minlength: 8, autocomplete: 'new-password' });
     const error = el('div', { role: 'alert', hidden: true });
     const submit = button(user ? 'Simpan perubahan' : 'Buat pengguna', 'check', null, 'primary', { type: 'submit' });
-    const form = el('form', {}, el('div', { class: 'scope-explanation' }, icon('shield'), el('div', {}, el('strong', {}, 'Akses sesuai peran'), el('p', {}, 'Perubahan peran, nonaktifkan akun, dan reset kata sandi mencabut sesi akun target.'))), field('Nama pengguna', username), field('Peran', role), user ? el('label', { class: 'checkbox-label' }, enabled, 'Akun aktif') : [field('Kata sandi awal', password, 'Minimal 12 karakter.'), field('Ulangi kata sandi', repeat)], error, el('div', { class: 'form-footer' }, button('Batal', null, closeModal), submit));
+    const form = el('form', {}, el('div', { class: 'scope-explanation' }, icon('shield'), el('div', {}, el('strong', {}, 'Akses sesuai peran'), el('p', {}, 'Perubahan peran, nonaktifkan akun, dan reset kata sandi mencabut sesi akun target.'))), field('Nama pengguna', username), field('Peran', role), user ? el('label', { class: 'checkbox-label' }, enabled, 'Akun aktif') : [field('Kata sandi awal', password, 'Minimal 8 karakter.'), field('Ulangi kata sandi', repeat)], error, el('div', { class: 'form-footer' }, button('Batal', null, closeModal), submit));
     form.addEventListener('submit', async event => {
       event.preventDefault();
       if (submit.disabled) return;
@@ -507,10 +520,10 @@
   function resetUserPassword(user) {
     if (!canApprove()) return;
     const version = openModal('Reset kata sandi', 'ADMINISTRASI AKSES');
-    const password = el('input', { type: 'password', required: true, minlength: 12, autocomplete: 'new-password' });
-    const repeat = el('input', { type: 'password', required: true, minlength: 12, autocomplete: 'new-password' });
+    const password = el('input', { type: 'password', required: true, minlength: 8, autocomplete: 'new-password' });
+    const repeat = el('input', { type: 'password', required: true, minlength: 8, autocomplete: 'new-password' });
     const error = el('div', { role: 'alert', hidden: true });
-    const form = el('form', {}, el('p', { class: 'muted' }, `Kata sandi baru untuk ${user.username}. Semua sesi akun ini akan dicabut.`), field('Kata sandi baru', password, 'Minimal 12 karakter.'), field('Ulangi kata sandi baru', repeat), error, el('div', { class: 'form-footer' }, button('Batal', null, closeModal), button('Reset kata sandi', 'key', null, 'primary', { type: 'submit' })));
+    const form = el('form', {}, el('p', { class: 'muted' }, `Kata sandi baru untuk ${user.username}. Semua sesi akun ini akan dicabut.`), field('Kata sandi baru', password, 'Minimal 8 karakter.'), field('Ulangi kata sandi baru', repeat), error, el('div', { class: 'form-footer' }, button('Batal', null, closeModal), button('Reset kata sandi', 'key', null, 'primary', { type: 'submit' })));
     form.addEventListener('submit', async event => { event.preventDefault(); if (password.value !== repeat.value) { error.replaceChildren(errorBox(new Error('Kata sandi belum sama.'))); error.hidden = false; return; } try { await api(`/api/users/${apiId(user.id)}/reset-password`, { method: 'POST', body: { password: password.value } }); toast('Kata sandi direset dan sesi dicabut.'); closeModal(); loadPage(); } catch (err) { error.replaceChildren(errorBox(err)); error.hidden = false; } });
     $('#dialog-body').replaceChildren(form); password.focus();
   }
@@ -928,9 +941,10 @@
       const [devices, catalog] = await Promise.all([api(`/api/devices?${query({ environment })}`).then(items), state.catalog ? Promise.resolve(state.catalog) : api('/api/catalog')]);
       if (!modalCurrent(version)) return;
       state.catalog = catalog;
-      if (!devices.length || !catalog.actions?.length) { $('#dialog-body').replaceChildren(empty('Target otomasi belum tersedia', 'Tambahkan perangkat terkelola sebelum membuat rencana otomasi.')); return; }
+      const actions = (catalog.actions || []).filter(item => item.id !== 'collect_evidence');
+      if (!devices.length || !actions.length) { $('#dialog-body').replaceChildren(empty('Target otomasi belum tersedia', 'Tambahkan perangkat terkelola sebelum membuat rencana otomasi.')); return; }
       const device = selectControl([['', 'Pilih target perangkat'], ...devices.map(item => [item.id, `${item.name} · ${item.address}${environment === 'real' && !item.managed ? ' · inventaris saja' : ''}`])], deviceId || '', { required: true });
-      const action = selectControl(catalog.actions.map(item => [item.id, item.label]), catalog.actions.some(item => item.id === actionId) ? actionId : catalog.actions[0].id, { required: true });
+      const action = selectControl(actions.map(item => [item.id, item.id === 'diagnose' ? 'Diagnosis perangkat' : item.label]), actions.some(item => item.id === actionId) ? actionId : actions[0].id, { required: true });
       const service = selectControl([], '');
       const serviceField = field('Layanan target', service);
       const plan = el('div', { class: 'plan-preview' });
@@ -1143,11 +1157,11 @@
   function changePassword() {
     closeProfile();
     openModal('Ubah kata sandi', 'KEAMANAN AKUN');    const current = el('input', { type: 'password', autocomplete: 'current-password', required: true });
-    const password = el('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 12 });
-    const repeat = el('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 12 });
+    const password = el('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 8 });
+    const repeat = el('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 8 });
     const error = el('div', { hidden: true, role: 'alert' });
     const submit = button('Simpan kata sandi', 'key', null, 'primary', { type: 'submit' });
-    const form = el('form', {}, el('p', { class: 'muted' }, 'Gunakan kata sandi unik untuk melindungi ruang operasi Anda.'), field('Kata sandi saat ini', current), field('Kata sandi baru', password, 'Gunakan setidaknya 12 karakter.'), field('Ulangi kata sandi baru', repeat), error, el('div', { class: 'form-footer' }, button('Batal', null, closeModal), submit));
+    const form = el('form', {}, el('p', { class: 'muted' }, 'Gunakan kata sandi unik untuk melindungi ruang operasi Anda.'), field('Kata sandi saat ini', current), field('Kata sandi baru', password, 'Gunakan setidaknya 8 karakter.'), field('Ulangi kata sandi baru', repeat), error, el('div', { class: 'form-footer' }, button('Batal', null, closeModal), submit));
     form.addEventListener('submit', async event => {
       event.preventDefault();
       if (submit.disabled) return;

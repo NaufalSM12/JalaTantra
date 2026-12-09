@@ -24,7 +24,7 @@ def main():
         current = getpass.getpass("Password root MariaDB saat ini (kosong untuk fresh install): ")
         app = getpass.getpass("Password akun aplikasi MariaDB: ")
         grafana = getpass.getpass("Password admin Grafana (hanya dipakai pada instalasi pertama): ")
-        portal = getpass.getpass("Password awal admin JalaTantra (minimal 12 karakter; kosong jika sudah dibuat): ")
+        portal = getpass.getpass("Password awal admin JalaTantra (minimal 8 karakter; kosong jika sudah dibuat): ")
         if not app or not grafana:
             raise SystemExit("Password aplikasi dan Grafana tidak boleh kosong.")
         secrets = {

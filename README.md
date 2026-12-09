@@ -59,7 +59,7 @@ sudo python3 tools/deploy_local.py
 
 Pada mount Windows `/mnt/...`, Ansible dapat mengabaikan `ansible.cfg` karena direktori dianggap world-writable. Wrapper menggunakan inventory dan role path eksplisit serta hanya menargetkan localhost.
 
-Wrapper meminta password root MariaDB saat ini, password akun database pendukung, password awal Grafana, dan password awal JalaTantra. Password JalaTantra minimal 12 karakter ketika admin belum ada; boleh kosong saat rerun. Password Grafana hanya diterapkan saat inisialisasi pertama. Root MariaDB pada instalasi baru dapat menggunakan autentikasi socket tanpa password. Jangan memakai credential uji lokal untuk deployment lain.
+Wrapper meminta password root MariaDB saat ini, password akun database pendukung, password awal Grafana, dan password awal JalaTantra. Password JalaTantra minimal 8 karakter ketika admin belum ada; boleh kosong saat rerun. Password Grafana hanya diterapkan saat inisialisasi pertama. Root MariaDB pada instalasi baru dapat menggunakan autentikasi socket tanpa password. Jangan memakai credential uji lokal untuk deployment lain.
 
 Secret dikirim melalui file sementara mode 0600 di `/run`, lalu otomatis dihapus setelah Ansible selesai. Untuk deployment melalui Vault, simpan `mariadb_login_password`, `mariadb_app_password`, `grafana_admin_password`, dan `jalatantra_admin_password` dalam Vault, bukan source code. `mariadb_root_password` opsional jika ingin mengatur password root.
 

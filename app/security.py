@@ -162,7 +162,7 @@ def logout():
 def change_password():
     data = payload(('current_password', 'new_password'), ('current_password', 'new_password'))
     current = text(data['current_password'], 'Kata sandi saat ini', 1024, 1, strip=False)
-    new = text(data['new_password'], 'Kata sandi baru (minimal 12 karakter)', 1024, 12, strip=False)
+    new = text(data['new_password'], 'Kata sandi baru (minimal 8 karakter)', 1024, 8, strip=False)
     with db.connection() as client, client.cursor() as cursor:
         cursor.execute('SELECT password_hash FROM users WHERE id=%s FOR UPDATE', (g.user['id'],))
         user = cursor.fetchone()

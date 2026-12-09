@@ -36,7 +36,7 @@ drive lokal, dan Node.js di Windows untuk uji browser.
 2. Pasang aplikasi beserta seluruh stack melalui playbook (idempoten):
    ```bash
    MSYS_NO_PATHCONV=1 wsl.exe -d Ubuntu -u root -- bash tools/run_deploy_jalatantra.sh <<'EOF'
-   {"mariadb_login_password":"<root MariaDB saat ini, kosong bila baru>","mariadb_app_password":"<baru>","grafana_admin_password":"<baru>","jalatantra_admin_password":"<baru, minimal 12 karakter>"}
+   {"mariadb_login_password":"<root MariaDB saat ini, kosong bila baru>","mariadb_app_password":"<baru>","grafana_admin_password":"<baru>","jalatantra_admin_password":"<baru, minimal 8 karakter>"}
    EOF
    ```
    Skrip menulis rahasia ke file sementara 0600 di `/run` dan menghapusnya setelah

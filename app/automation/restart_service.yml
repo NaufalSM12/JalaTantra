@@ -1,7 +1,7 @@
 ---
 - name: Restart an approved service
   hosts: managed
-  become: true
+  become: false
   gather_facts: false
   tasks:
     - name: Validate service allowlist
@@ -9,10 +9,9 @@
         that:
           - service_unit in ['named', 'mariadb', 'ssh', 'prometheus', 'grafana-server', 'prometheus-node-exporter']
     - name: Restart approved service
-      ansible.builtin.service:
-        name: "{{ service_unit }}"
-        state: restarted
+      ansible.builtin.command:
+        argv: [/usr/bin/sudo, -n, /usr/bin/systemctl, restart, "{{ service_unit }}"]
     - name: Verify approved service state
       ansible.builtin.command:
-        argv: [/usr/bin/systemctl, is-active, "{{ service_unit }}"]
+        argv: [/usr/bin/sudo, -n, /usr/bin/systemctl, is-active, "{{ service_unit }}"]
       changed_when: false

@@ -354,7 +354,7 @@ def create_user():
     require_admin()
     data = payload(('username', 'password', 'role'), ('username', 'password', 'role'))
     username = valid_username(data['username'])
-    password = text(data['password'], 'Kata sandi (minimal 12 karakter)', 1024, 12, strip=False)
+    password = text(data['password'], 'Kata sandi (minimal 8 karakter)', 1024, 8, strip=False)
     if data['role'] not in ('admin', 'operator', 'viewer'):
         fail('Peran pengguna tidak valid.')
     with db.connection() as client, client.cursor() as cursor:
@@ -400,7 +400,7 @@ def edit_user(identifier):
 def reset_user_password(identifier):
     require_admin()
     data = payload(('password',), ('password',))
-    password = text(data['password'], 'Kata sandi (minimal 12 karakter)', 1024, 12, strip=False)
+    password = text(data['password'], 'Kata sandi (minimal 8 karakter)', 1024, 8, strip=False)
     with db.connection() as client, client.cursor() as cursor:
         user = target_user(cursor, identifier)
         if identifier == g.user['id']:
@@ -999,6 +999,24 @@ def list_audit():
     rows = db.rows('SELECT * FROM audit_events WHERE environment IN (%s,%s) ORDER BY id DESC LIMIT %s',
                    (environment(), 'system', result_limit()))
     return jsonify({'items': [db.public(row) for row in rows]})
+
+
+@app.get('/api/automation/status')
+def automation_status():
+    worker = db.one("SELECT heartbeat_at,detail_json FROM service_state WHERE name='worker'")
+    view = db.public(worker) if worker else {'heartbeat_at': None, 'detail': None}
+    detail = view.get('detail') if isinstance(view.get('detail'), dict) else {}
+    heartbeat = view.get('heartbeat_at')
+    healthy = False
+    if heartbeat:
+        stamp = datetime.fromisoformat(heartbeat.replace('Z', '+00:00'))
+        healthy = (datetime.now(timezone.utc) - stamp).total_seconds() <= 180
+    recent = db.rows(JOB_SELECT + 'WHERE j.environment=%s ORDER BY j.id DESC LIMIT 5', (environment(),))
+    return jsonify({'worker': {'healthy': healthy, 'heartbeat_at': heartbeat, 'checks_total': detail.get('checks', 0),
+                               'check_failures': detail.get('check_failures', 0), 'last_sweep': detail.get('last_sweep'),
+                               'sweep_ms': detail.get('sweep_ms')},
+                    'check_interval_seconds': 60,
+                    'recent_jobs': [db.public(row) for row in recent]})
 
 
 @app.get('/api/overview')

@@ -472,6 +472,21 @@ class APITests(unittest.TestCase):
         self.assertEqual(cursor.calls[1][1][:3], ('acknowledged', 7, 'Sedang diperiksa.'))
         self.assertEqual(cursor.calls[2][1][:3], ('operator1', 'incident_updated', 'real'))
 
+    def test_automation_status_reports_check_interval_worker_and_recent_jobs(self):
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        self.extra_one["FROM service_state WHERE name='worker'"] = {
+            'heartbeat_at': now,
+            'detail_json': json.dumps({'checks': 18, 'check_failures': 2, 'last_sweep': '2026-12-09T20:30:00Z', 'sweep_ms': 120})
+        }
+        self.rows.return_value = [job_for(target())]
+        response = self.client.get('/api/automation/status?environment=demo')
+        self.assertEqual(response.status_code, 200, response.json)
+        self.assertEqual(response.json['check_interval_seconds'], 60)
+        self.assertTrue(response.json['worker']['healthy'])
+        self.assertEqual(response.json['worker']['checks_total'], 18)
+        self.assertEqual(response.json['worker']['check_failures'], 2)
+        self.assertEqual(response.json['recent_jobs'][0]['id'], 12)
+
     def test_overview_marks_stale_or_unchecked_devices_unknown(self):
         old = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(seconds=181)
         rows = [target(last_checked_at=old), target(id=2, last_checked_at=None), target(id=3, status='warning')]

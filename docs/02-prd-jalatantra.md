@@ -66,7 +66,7 @@ UI (lihat §11).
 - FR-01 Login username/kata sandi dengan pesan kesalahan netral (tidak membocorkan
   keberadaan akun) dan rate limiting.
 - FR-02 Logout mencabut sesi di server; perubahan kata sandi mencabut sesi lain.
-- FR-03 Ubah kata sandi mandiri (minimal 12 karakter, konfirmasi ulang).
+- FR-03 Ubah kata sandi mandiri (minimal 8 karakter, konfirmasi ulang).
 - FR-04 Seluruh endpoint API terlindungi kecuali login dan health; permintaan tulis
   wajib JSON, token CSRF, dan asal same-origin.
 
