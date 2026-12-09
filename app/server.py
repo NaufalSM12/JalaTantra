@@ -15,6 +15,7 @@ import ai
 import db
 import metrics
 import policy
+import schedules
 import security
 from security import audit, fail, payload, require_admin, require_operator, text
 
@@ -29,6 +30,7 @@ INCIDENT_SELECT = ('SELECT i.*,d.name AS device_name,ua.username AS assignee FRO
                    'JOIN devices d ON d.id=i.device_id LEFT JOIN users ua ON ua.id=i.assigned_to ')
 AI_WINDOW_SECONDS = 600
 AI_REQUEST_LIMIT = 30
+SCHEDULE_INTERVALS = (5, 15, 60, 360, 1440)
 _ai_requests = {}
 
 
@@ -239,6 +241,22 @@ def result_limit(default=100, maximum=500):
     return int(raw)
 
 
+def schedule_time(value):
+    if not isinstance(value, str):
+        fail('Waktu mulai jadwal tidak valid.')
+    try:
+        parsed = datetime.fromisoformat(value.replace('Z', '+00:00'))
+    except ValueError:
+        fail('Waktu mulai jadwal tidak valid.')
+    if parsed.tzinfo is None:
+        fail('Waktu mulai jadwal harus menyertakan zona waktu.')
+    return parsed.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def public_schedule(row):
+    return db.public(row)
+
+
 def allow_ai_request():
     # Local facts/retrieval are unlimited; only an enabled external provider consumes this budget.
     if not ai.status().get('available'):
@@ -292,34 +310,120 @@ def public_job(identifier, cursor=None):
     return db.public(result)
 
 
-def enqueue(identifier, action, service=None, is_check=False):
+def enqueue(identifier, action, service=None, is_check=False, cursor=None, requester_id=None):
+    if cursor is None:
+        with db.connection() as client, client.cursor() as transaction:
+            result = enqueue(identifier, action, service, is_check, transaction, g.user['id'])
+        return jsonify({'job': result}), 201
+    target = device(identifier, cursor)
+    if is_check:
+        check_target(target)
+    else:
+        validate_action(target, action, service)
+    cursor.execute('SELECT id FROM jobs WHERE device_id=%s AND action=%s '
+                   'AND status IN (%s,%s,%s) LIMIT 1 FOR UPDATE', (identifier, action, *ACTIVE))
+    if cursor.fetchone():
+        fail('Aksi yang sama masih aktif pada perangkat ini.', 409)
+    auto = (not is_check and action in policy.AUTO_APPROVABLE and bool(target.get('auto_approve')))
+    status = ('queued' if auto else
+              'awaiting_approval' if not is_check and policy.ACTIONS[action]['requires_approval'] else 'queued')
+    cursor.execute('INSERT INTO jobs(device_id,environment,action,service,status,requested_by,approved_by,approved_at,device_updated_at,logs) '
+                   'VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',
+                   (identifier, target['environment'], action, service, status, requester_id,
+                    requester_id if auto else None,
+                    datetime.now(timezone.utc).replace(tzinfo=None) if auto else None,
+                    target['updated_at'], ''))
+    job_id = cursor.lastrowid
+    audit(cursor, 'job_requested', target['environment'],
+          ('Pekerjaan diminta: ' + action + ' (auto-approve perangkat aktif; eksekusi langsung).'
+           if auto else 'Pekerjaan diminta: ' + action), identifier,
+          actor='System' if requester_id != g.user['id'] else None)
+    return public_job(job_id, cursor)
+
+
+@app.get('/api/automation/schedules')
+def list_automation_schedules():
+    env = environment()
     with db.connection() as client, client.cursor() as cursor:
-        target = device(identifier, cursor)
-        if is_check:
-            check_target(target)
-        else:
-            validate_action(target, action, service)
-        # Device lock serializes requests with inventory edits and other enqueues.
-        cursor.execute('SELECT id FROM jobs WHERE device_id=%s AND action=%s '
-                       'AND status IN (%s,%s,%s) LIMIT 1 FOR UPDATE', (identifier, action, *ACTIVE))
-        if cursor.fetchone():
-            fail('Aksi yang sama masih aktif pada perangkat ini.', 409)
-        auto = (not is_check and action in policy.AUTO_APPROVABLE
-                and bool(target.get('auto_approve')))
-        status = ('queued' if auto else
-                  'awaiting_approval' if not is_check and policy.ACTIONS[action]['requires_approval'] else 'queued')
-        cursor.execute('INSERT INTO jobs(device_id,environment,action,service,status,requested_by,approved_by,approved_at,device_updated_at,logs) '
-                       'VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',
-                       (identifier, target['environment'], action, service, status, g.user['id'],
-                        g.user['id'] if auto else None,
-                        datetime.now(timezone.utc).replace(tzinfo=None) if auto else None,
-                        target['updated_at'], ''))
-        job_id = cursor.lastrowid
-        audit(cursor, 'job_requested', target['environment'],
-              ('Pekerjaan diminta: ' + action + ' (auto-approve perangkat aktif; eksekusi langsung).'
-               if auto else 'Pekerjaan diminta: ' + action), identifier)
-        result = public_job(job_id, cursor)
-    return jsonify({'job': result}), 201
+        state = schedules.load(cursor)
+        items = [dict(item) for item in state['items'] if item['environment'] == env]
+    for item in items:
+        if item.get('last_job_id'):
+            job = db.one('SELECT status FROM jobs WHERE id=%s AND environment=%s', (item['last_job_id'], env))
+            item['last_job_status'] = job['status'] if job else None
+    return jsonify({'items': items})
+
+
+@app.post('/api/automation/schedules')
+def create_automation_schedule():
+    require_operator()
+    data = payload(('device_id', 'action', 'service', 'interval_minutes', 'start_at'),
+                   ('device_id', 'action', 'interval_minutes', 'start_at'))
+    interval = data['interval_minutes']
+    if isinstance(interval, bool) or not isinstance(interval, int) or interval not in SCHEDULE_INTERVALS:
+        fail('Interval jadwal harus 5, 15, 60, 360, atau 1440 menit.')
+    start_at = schedule_time(data['start_at'])
+    with db.connection() as client, client.cursor() as cursor:
+        target = device(positive_id(data['device_id']), cursor)
+        validate_action(target, data['action'], data.get('service'))
+        state = schedules.load(cursor)
+        service = data.get('service') or ''
+        if any(item['device_id'] == target['id'] and item['action'] == data['action'] and item.get('service', '') == service for item in state['items']):
+            fail('Jadwal untuk perangkat, aksi, dan layanan ini sudah ada.', 409)
+        identifier = state['next_id']
+        state['next_id'] += 1
+        result = {'id': identifier, 'device_id': target['id'], 'device_name': target['name'], 'environment': target['environment'],
+                  'action': data['action'], 'service': service, 'interval_minutes': interval,
+                  'next_run_at': start_at.replace(tzinfo=timezone.utc).isoformat().replace('+00:00', 'Z'), 'enabled': True,
+                  'created_by': g.user['id'], 'last_job_id': None, 'last_job_status': None, 'last_run_at': None}
+        state['items'].append(result)
+        schedules.save(cursor, state)
+        audit(cursor, 'schedule_created', target['environment'],
+              f'Jadwal manual dibuat: {data["action"]} setiap {interval} menit.', target['id'])
+    return jsonify(result), 201
+
+
+@app.patch('/api/automation/schedules/<int:identifier>')
+def edit_automation_schedule(identifier):
+    require_operator()
+    data = payload(('enabled', 'next_run_at'))
+    if not data:
+        fail('Tidak ada perubahan jadwal yang diberikan.')
+    if 'enabled' in data and not isinstance(data['enabled'], bool):
+        fail('Nilai enabled harus true atau false.')
+    if 'next_run_at' in data:
+        data['next_run_at'] = schedule_time(data['next_run_at']).replace(tzinfo=timezone.utc).isoformat().replace('+00:00', 'Z')
+    with db.connection() as client, client.cursor() as cursor:
+        state = schedules.load(cursor)
+        schedule = next((item for item in state['items'] if item['id'] == positive_id(identifier, 'ID jadwal')), None)
+        if not schedule or schedule['environment'] != environment(required=True):
+            fail('Jadwal tidak ditemukan pada lingkungan ini.', 404)
+        if g.user['role'] != 'admin' and schedule['created_by'] != g.user['id']:
+            fail('Anda hanya dapat mengubah jadwal sendiri.', 403)
+        if 'enabled' in data:
+            schedule['enabled'] = data['enabled']
+        if 'next_run_at' in data:
+            schedule['next_run_at'] = data['next_run_at']
+        schedules.save(cursor, state)
+        audit(cursor, 'schedule_updated', schedule['environment'], 'Jadwal manual diperbarui.', schedule['device_id'])
+    return jsonify(schedule)
+
+
+@app.delete('/api/automation/schedules/<int:identifier>')
+def delete_automation_schedule(identifier):
+    require_operator()
+    payload(())
+    with db.connection() as client, client.cursor() as cursor:
+        state = schedules.load(cursor)
+        schedule = next((item for item in state['items'] if item['id'] == positive_id(identifier, 'ID jadwal')), None)
+        if not schedule or schedule['environment'] != environment(required=True):
+            fail('Jadwal tidak ditemukan pada lingkungan ini.', 404)
+        if g.user['role'] != 'admin' and schedule['created_by'] != g.user['id']:
+            fail('Anda hanya dapat menghapus jadwal sendiri.', 403)
+        state['items'].remove(schedule)
+        schedules.save(cursor, state)
+        audit(cursor, 'schedule_deleted', schedule['environment'], 'Jadwal manual dihapus.', schedule['device_id'])
+    return jsonify({'ok': True})
 
 
 @app.get('/api/health')

@@ -20,6 +20,7 @@ import pymysql
 import db
 import metrics
 import notifications
+import schedules
 from policy import ACTIONS, AUTO_APPROVABLE, RELOADABLE_SERVICES, SERVICE_ACTIONS, SERVICES, allowed_address, managed_host
 
 STOP = False
@@ -30,6 +31,7 @@ HOUSEKEEPING_INTERVAL = 3600
 QUEUE_TTL = timedelta(minutes=30)
 RUNNING_TTL = timedelta(minutes=10)
 APPROVAL_TTL = timedelta(days=7)
+SCHEDULE_INTERVALS = (5, 15, 60, 360, 1440)
 ANOMALY_CONFIRMATIONS = 2
 ANOMALY_RULES = {
     'cpu': 'lonjakan sedikitnya 25 poin di atas baseline dengan nilai 70% ke atas',
@@ -207,6 +209,49 @@ def active_devices():
             return rows
         rows.extend(page)
         last_id = page[-1]['id']
+
+
+def enqueue_due_schedules(config):
+    created, now = 0, utcnow()
+    with db.connection() as client, client.cursor() as cursor:
+        state = schedules.load(cursor)
+        for schedule in state['items']:
+            if not schedule.get('enabled') or not schedules.due(schedule['next_run_at'], now):
+                continue
+            interval = schedule.get('interval_minutes')
+            cursor.execute('SELECT * FROM devices WHERE id=%s FOR UPDATE', (schedule['device_id'],))
+            device = cursor.fetchone()
+            service = schedule.get('service') or None
+            invalid = (interval not in SCHEDULE_INTERVALS or not device or device['archived_at'] is not None
+                       or schedule['action'] not in ACTIONS
+                       or schedule['environment'] != (device['environment'] if device else None)
+                       or (schedule['action'] in SERVICE_ACTIONS and (service not in SERVICES or service not in json.loads(device['services_json'])))
+                       or (device and device['environment'] == 'real' and (not allowed_address(device['address'], config) or not managed_host(device['address'], config))))
+            if invalid:
+                schedule['enabled'] = False
+                continue
+            cursor.execute('SELECT id FROM jobs WHERE device_id=%s AND action=%s AND status IN (%s,%s,%s) LIMIT 1 FOR UPDATE',
+                           (device['id'], schedule['action'], 'awaiting_approval', 'queued', 'running'))
+            next_run = datetime.fromisoformat(schedule['next_run_at'].replace('Z', '+00:00')).replace(tzinfo=None) + timedelta(minutes=interval)
+            schedule['next_run_at'] = next_run.replace(tzinfo=timezone.utc).isoformat().replace('+00:00', 'Z')
+            if cursor.fetchone():
+                continue
+            auto = schedule['action'] in AUTO_APPROVABLE and bool(device.get('auto_approve'))
+            status = 'queued' if auto or not ACTIONS[schedule['action']]['requires_approval'] else 'awaiting_approval'
+            cursor.execute('INSERT INTO jobs(device_id,environment,action,service,status,requested_by,approved_by,approved_at,device_updated_at,logs) '
+                           'VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)',
+                           (device['id'], device['environment'], schedule['action'], service, status, schedule['created_by'],
+                            schedule['created_by'] if auto else None, now if auto else None, device['updated_at'], 'Dibuat oleh jadwal manual.'))
+            job_id = cursor.lastrowid
+            schedule['last_job_id'] = job_id
+            schedule['last_job_status'] = status
+            schedule['last_run_at'] = now.replace(tzinfo=timezone.utc).isoformat().replace('+00:00', 'Z')
+            cursor.execute('INSERT INTO audit_events(actor,action,environment,device_id,detail) VALUES(%s,%s,%s,%s,%s)',
+                           ('System', 'schedule_triggered', device['environment'], device['id'],
+                            f'Jadwal manual membuat pekerjaan {schedule["action"]} #{job_id}.'))
+            created += 1
+        schedules.save(cursor, state)
+    return created
 
 
 def format_metric(field, value):
@@ -521,7 +566,7 @@ def main():
         signal.signal(signal.SIGINT, stop)
         next_checks = next_housekeeping = next_heartbeat = 0.0
         stats = {'jobs': 0, 'checks': 0, 'check_failures': 0, 'last_sweep': None, 'sweep_ms': None,
-                 'notifications': 'disabled', 'recovered_jobs': recovered, 'interrupted_jobs': interrupted}
+                 'notifications': 'disabled', 'scheduled_jobs': 0, 'recovered_jobs': recovered, 'interrupted_jobs': interrupted}
         while not STOP:
             try:
                 now = time.monotonic()
@@ -531,12 +576,13 @@ def main():
                             housekeeping()
                             prune_history(config)
                             next_housekeeping = now + HOUSEKEEPING_INTERVAL
+                        stats['scheduled_jobs'] += enqueue_due_schedules(config)
                         notification_result = notifications.cycle()
                         stats['notifications'] = notification_result.get('delivery', 'unknown')
                         heartbeat({'jobs': stats['jobs'], 'checks': stats['checks'], 'check_failures': stats['check_failures'],
                                    'last_sweep': stats['last_sweep'], 'sweep_ms': stats['sweep_ms'],
-                                   'notifications': stats['notifications'], 'recovered_jobs': stats['recovered_jobs'],
-                                   'interrupted_jobs': stats['interrupted_jobs']})
+                                   'notifications': stats['notifications'], 'scheduled_jobs': stats['scheduled_jobs'],
+                                   'recovered_jobs': stats['recovered_jobs'], 'interrupted_jobs': stats['interrupted_jobs']})
                     except Exception as error:
                         report('Housekeeping', error)
                     next_heartbeat = now + HEARTBEAT_INTERVAL

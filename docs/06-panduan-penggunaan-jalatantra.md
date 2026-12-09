@@ -170,10 +170,9 @@ Menu Otomasi tersedia untuk Admin dan Operator.
 ### Aksi baca-saja
 
 - Audit perangkat.
-- Kumpulkan bukti sistem.
-- Diagnosis layanan.
+- Diagnosis perangkat.
 
-Aksi baca-saja tidak mengubah konfigurasi target. Diagnosis membutuhkan layanan yang terdaftar dan dapat dilampirkan ke insiden.
+Aksi baca-saja tidak mengubah konfigurasi target. Diagnosis perangkat membutuhkan layanan yang terdaftar dan mengumpulkan status layanan, log terakhir, unit gagal, disk, memory, uptime, dan listener; hasilnya dapat dilampirkan ke insiden.
 
 ### Aksi perubahan
 
@@ -195,7 +194,20 @@ Alur perubahan:
 
 Restart layanan SSH ditolak karena SSH adalah jalur kontrol Ansible.
 
-## 10. Auto-approve
+## 10. Jadwal manual tindakan
+
+Pemeriksaan layanan tetap berjalan otomatis setiap 60 detik untuk memantau kondisi perangkat. Itu bukan jadwal perubahan layanan.
+
+Untuk Audit, Diagnosis, atau perubahan layanan berulang, buka **Otomasi** lalu pilih **Jadwalkan tindakan**. Anda menentukan sendiri:
+
+- perangkat target;
+- aksi dan layanan bila diperlukan;
+- interval 5 menit, 15 menit, 1 jam, 6 jam, atau 1 hari;
+- waktu mulai.
+
+Jadwal dapat dijeda, dilanjutkan, atau dihapus dari tabel **Jadwal manual Anda**. Ketika jadwal jatuh tempo, worker membuat pekerjaan biasa sehingga hasil, approval, log, dan verifikasi tetap terlihat di Riwayat pekerjaan. Jadwal perubahan layanan tetap menunggu approval Admin kecuali perangkat telah memiliki auto-approve yang memang diaktifkan sebelumnya.
+
+## 11. Auto-approve
 
 Auto-approve hanya dapat diaktifkan Admin pada perangkat tertentu.
 

@@ -36,7 +36,8 @@
     storage: ['M3 5h18v14H3zM7 15h.01M11 15h.01M3 11h18'],
     router: ['M3 14h18v7H3zM7 14V8M17 14V8M5 5a10 10 0 0 1 14 0M8 8a6 6 0 0 1 8 0M7 18h.01M11 18h.01'],
     switch: ['M2 7h20v11H2zM6 11v3M10 11v3M14 11v3M18 11v3'],
-    pause: ['M8 5v14M16 5v14']
+    pause: ['M8 5v14M16 5v14'],
+    play: ['M8 5v14l11-7Z']
   };
   const labels = {
     up: 'Sehat', down: 'Gangguan', warning: 'Perhatian', unknown: 'Belum diperiksa',
@@ -252,7 +253,7 @@
     if (canWrite()) {
       if (state.page === 'devices') { actions.push(button('Impor daftar IP', 'plus', () => importCandidates(), 'secondary')); actions.push(button('Tambah perangkat', 'plus', () => editDevice(), 'primary')); }
       if (state.page === 'incidents') actions.push(button('Buat insiden', 'plus', () => createIncident(), 'primary'));
-      if (state.page === 'automation') actions.push(button('Rencanakan otomasi', 'plus', () => planAutomation(), 'primary'));
+      if (state.page === 'automation') { actions.push(button('Jadwalkan tindakan', 'clock', () => scheduleAutomation(), 'secondary')); actions.push(button('Rencanakan otomasi', 'plus', () => planAutomation(), 'primary')); }
       if (state.page === 'users' && canApprove()) actions.push(button('Tambah pengguna', 'plus', () => editUser(), 'primary'));
     }
     $('#page-actions').replaceChildren(...actions);
@@ -299,8 +300,8 @@
       } else if (page === 'incidents') {
         data = { incidents: items(await api(`/api/incidents?${query({ environment, status: state.filters.incidentStatus })}`)) };
       } else if (page === 'automation') {
-        const [jobs, automation] = await Promise.all([api(`/api/jobs?${q}`).then(items), api(`/api/automation/status?${q}`)]);
-        data = { jobs, automation };
+        const [jobs, automation, schedules] = await Promise.all([api(`/api/jobs?${q}`).then(items), api(`/api/automation/status?${q}`), api(`/api/automation/schedules?${q}`).then(items)]);
+        data = { jobs, automation, schedules };
         if (!state.catalog) state.catalog = await api('/api/catalog');
       } else if (page === 'users') {
         data = { users: items(await api('/api/users')) };
@@ -466,7 +467,13 @@
     const content = jobs.length ? table(['Pekerjaan / aksi', 'Perangkat', 'Status', 'Diajukan oleh', 'Dibuat', ''], jobs.map(job => el('tr', {}, el('td', {}, el('button', { class: 'name-link', type: 'button', onclick: () => openJob(job.id), 'data-focus-key': `job-${job.id}` }, actionLabel(job.action)), el('small', { class: 'cell-sub mono' }, `#${job.id}${job.service ? ` · ${serviceLabel(job.service)}` : ''}`)), el('td', {}, job.device_name || 'Perangkat tidak tersedia', el('small', { class: 'cell-sub' }, job.environment === 'demo' ? 'Demo · simulasi' : 'Real · aktual')), el('td', {}, badge(job.status)), el('td', {}, job.requester || actorName(job.requested_by)), el('td', {}, date(job.created_at)), el('td', {}, button('', 'arrow', () => openJob(job.id), 'ghost', { 'aria-label': `Detail pekerjaan ${job.id}` }))))) : empty('Belum ada pekerjaan yang cocok', 'Gunakan katalog untuk membuat rencana, atau pilih status lain.');
     const latest = automation.recent_jobs || [];
     const latestContent = latest.length ? el('div', { class: 'compact-list' }, latest.map(job => el('button', { type: 'button', class: 'compact-item', onclick: () => openJob(job.id) }, el('span', { class: 'action-icon' }, icon(job.status === 'failed' ? 'incident' : 'terminal')), el('span', { class: 'compact-copy' }, el('strong', {}, `${job.action === 'diagnose' ? 'Diagnosis perangkat' : actionLabel(job.action)} · ${job.device_name || 'Perangkat'}`), el('small', {}, job.status === 'failed' ? 'Gagal — buka log untuk alasan dan pemulihan.' : job.status === 'succeeded' ? 'Berhasil — buka hasil verifikasi.' : `${labels[job.status] || job.status} · ${age(job.created_at)}`)), badge(job.status)))) : empty('Belum ada hasil otomasi', 'Buat Audit atau Diagnosis perangkat untuk melihat hasil pertama.');
-    return el('div', { class: 'page-stack' }, status, panel('Hasil otomasi terakhir', 'Buka hasil untuk melihat log, bukti, dan kondisi layanan sesudah tindakan.', latestContent), catalog, el('div', { class: 'workflow-strip' }, ...[['01', 'Pilih tindakan', 'Audit atau diagnosis untuk membaca kondisi'], ['02', 'Buat rencana', 'Pilih target dan layanan bila diperlukan'], ['03', 'Setujui perubahan', 'Hanya perubahan layanan membutuhkan admin'], ['04', 'Buka hasil', 'Log, verifikasi, dan lampiran insiden']].map(([step, title, subtitle]) => el('div', {}, el('span', { class: 'step-number' }, step), el('div', {}, el('strong', {}, title), el('small', {}, subtitle))))), panel('Riwayat pekerjaan', 'Setiap aksi manual tersimpan beserta target, pelaku, log, dan hasil verifikasi.', content));
+    const schedules = automation.schedules || [];
+    const scheduleTable = schedules.length ? table(['Tindakan / target', 'Interval', 'Berikutnya', 'Hasil terakhir', 'Status', ''], schedules.map(schedule => {
+      const scheduleState = schedule.enabled ? badge('up', 'Aktif') : badge('unknown', 'Dijeda');
+      const controls = canWrite() && (canApprove() || String(schedule.created_by) === String(state.user?.id)) ? el('div', { class: 'detail-actions' }, button(schedule.enabled ? 'Jeda' : 'Lanjutkan', schedule.enabled ? 'pause' : 'play', async () => { await api(`/api/automation/schedules/${apiId(schedule.id)}?${query({ environment: state.environment })}`, { method: 'PATCH', body: { enabled: !schedule.enabled } }); loadPage(); }, 'text'), button('Hapus', 'trash', async () => { await api(`/api/automation/schedules/${apiId(schedule.id)}?${query({ environment: state.environment })}`, { method: 'DELETE', body: {} }); loadPage(); }, 'text')) : el('small', { class: 'muted' }, 'Dibuat pengguna lain');
+      return el('tr', {}, el('td', {}, el('strong', {}, schedule.action === 'diagnose' ? 'Diagnosis perangkat' : actionLabel(schedule.action)), el('small', { class: 'cell-sub' }, `${schedule.device_name || 'Perangkat'}${schedule.service ? ` · ${serviceLabel(schedule.service)}` : ''}`)), el('td', {}, `${number(schedule.interval_minutes)} menit`), el('td', {}, date(schedule.next_run_at, true)), el('td', {}, schedule.last_job_id ? button(`Job #${schedule.last_job_id}`, 'arrow', () => openJob(schedule.last_job_id), 'text') : el('small', { class: 'muted' }, 'Belum berjalan'), schedule.last_job_status ? badge(schedule.last_job_status) : null), el('td', {}, scheduleState), el('td', {}, controls));
+    })) : empty('Belum ada jadwal manual', 'Gunakan Jadwalkan tindakan untuk memilih sendiri target, aksi, interval, dan waktu mulai.');
+    return el('div', { class: 'page-stack' }, status, panel('Jadwal manual Anda', 'Jadwal di bawah dibuat oleh pengguna. Pemeriksaan layanan 60 detik di atas tidak membuat perubahan layanan.', scheduleTable), panel('Hasil otomasi terakhir', 'Buka hasil untuk melihat log, bukti, dan kondisi layanan sesudah tindakan.', latestContent), catalog, el('div', { class: 'workflow-strip' }, ...[['01', 'Pilih tindakan', 'Audit atau diagnosis untuk membaca kondisi'], ['02', 'Buat rencana', 'Jalankan langsung atau jadwalkan sendiri'], ['03', 'Setujui perubahan', 'Hanya perubahan layanan membutuhkan admin'], ['04', 'Buka hasil', 'Log, verifikasi, dan lampiran insiden']].map(([step, title, subtitle]) => el('div', {}, el('span', { class: 'step-number' }, step), el('div', {}, el('strong', {}, title), el('small', {}, subtitle))))), panel('Riwayat pekerjaan', 'Setiap aksi manual tersimpan beserta target, pelaku, log, dan hasil verifikasi.', content));
   }
   function actorName(value) { return typeof value === 'object' && value ? value.username || value.name || String(value.id || '—') : String(value ?? '—'); }
   function detailText(value) { return typeof value === 'object' && value !== null ? JSON.stringify(value, null, 2) : String(value ?? ''); }
@@ -931,6 +938,52 @@
       }
       loadPage();
     } });
+  }
+  async function scheduleAutomation() {
+    if (!canWrite()) return;
+    const environment = state.environment;
+    const version = openModal('Jadwalkan tindakan', 'JADWAL MANUAL · OTOMASI TERKENDALI');
+    $('#dialog-body').append(loading());
+    try {
+      const [devices, catalog] = await Promise.all([api(`/api/devices?${query({ environment })}`).then(items), state.catalog ? Promise.resolve(state.catalog) : api('/api/catalog')]);
+      if (!modalCurrent(version)) return;
+      state.catalog = catalog;
+      const actions = (catalog.actions || []).filter(item => item.id !== 'collect_evidence');
+      const device = selectControl([['', 'Pilih target perangkat'], ...devices.map(item => [item.id, `${item.name} · ${item.address}`])], '', { required: true });
+      const action = selectControl(actions.map(item => [item.id, item.id === 'diagnose' ? 'Diagnosis perangkat' : item.label]), 'audit', { required: true });
+      const service = selectControl([], '');
+      const serviceField = field('Layanan target', service);
+      const interval = selectControl([['5', 'Setiap 5 menit'], ['15', 'Setiap 15 menit'], ['60', 'Setiap 1 jam'], ['360', 'Setiap 6 jam'], ['1440', 'Setiap hari']], '60', { required: true });
+      const startAt = el('input', { type: 'datetime-local', required: true, value: new Date(Date.now() + 5 * 60000).toISOString().slice(0, 16) });
+      const preview = el('div', { class: 'plan-preview' });
+      const error = el('div', { role: 'alert', hidden: true });
+      const submit = button('Simpan jadwal', 'clock', null, 'primary', { type: 'submit' });
+      function updatePreview() {
+        const chosen = devices.find(item => String(item.id) === device.value);
+        const selected = actions.find(item => item.id === action.value);
+        const choices = (catalog.services || []).filter(item => chosen?.services?.includes(item.id));
+        const previous = service.value;
+        service.replaceChildren(el('option', { value: '' }, 'Pilih layanan'), ...choices.map(item => el('option', { value: item.id }, item.label)));
+        if (choices.some(item => item.id === previous)) service.value = previous;
+        serviceField.hidden = !selected?.requires_service;
+        service.required = Boolean(selected?.requires_service);
+        const scheduleText = interval.options[interval.selectedIndex]?.textContent || 'Pilih interval';
+        preview.replaceChildren(el('h3', {}, 'Jadwal yang akan disimpan'), el('p', {}, selected?.id === 'diagnose' ? 'Diagnosis perangkat dijalankan pada waktu pilihan Anda dan tidak mengubah target.' : selected?.description || 'Pilih aksi.'), el('dl', { class: 'detail-list' }, ...detailPair('Target', chosen ? `${chosen.name} · ${chosen.address}` : 'Belum dipilih'), ...detailPair('Interval manual', scheduleText), ...detailPair('Mulai', startAt.value ? new Date(startAt.value).toLocaleString('id-ID') : 'Pilih waktu'), ...detailPair('Persetujuan', selected?.requires_approval ? 'Setiap job jadwal tetap menunggu approval admin kecuali auto-approve perangkat aktif.' : 'Job baca-saja masuk antrean pada waktu jadwal.')), el('small', { class: 'field-hint' }, 'Pemeriksaan layanan otomatis 60 detik tetap terpisah dari jadwal ini.'));
+      }
+      device.addEventListener('change', updatePreview); action.addEventListener('change', updatePreview); interval.addEventListener('change', updatePreview); startAt.addEventListener('change', updatePreview);
+      const form = el('form', {}, scopeNotice(environment, 'Jadwal manual'), field('Perangkat target', device), field('Aksi', action), serviceField, field('Interval manual', interval, 'Anda menentukan sendiri kapan tindakan berulang.'), field('Mulai pada', startAt), preview, error, el('div', { class: 'form-footer' }, button('Batal', null, closeModal), submit));
+      form.addEventListener('submit', async event => {
+        event.preventDefault(); error.hidden = true;
+        const selected = actions.find(item => item.id === action.value);
+        if (!device.value || !selected || (selected.requires_service && !service.value)) return;
+        try {
+          const result = await api('/api/automation/schedules', { method: 'POST', body: { device_id: Number(device.value), action: action.value, ...(selected.requires_service ? { service: service.value } : {}), interval_minutes: Number(interval.value), start_at: new Date(startAt.value).toISOString() } });
+          toast(`Jadwal #${result.id} disimpan. Job akan dibuat pada waktu yang Anda tentukan.`);
+          closeModal(); loadPage();
+        } catch (err) { error.replaceChildren(errorBox(err)); error.hidden = false; }
+      });
+      $('#dialog-body').replaceChildren(form); updatePreview(); device.focus();
+    } catch (error) { modalError(error, version, scheduleAutomation); }
   }
   async function planAutomation(actionId = 'audit', deviceId = null) {
     if (!canWrite()) return;
